@@ -387,6 +387,140 @@ function webglSupported(): boolean {
   }
 }
 
+// Keep parcel drawing independent of the satellite tile workers. Only paths
+// painted for this viewport can participate in a tap. All dimensions are CSS pixels.
+function createParcelOverlay(map: mapboxgl.Map) {
+  const canvas = document.createElement("canvas");
+  canvas.className = "easy-erf-boundaries";
+  canvas.setAttribute("aria-hidden", "true");
+  Object.assign(canvas.style, { position: "absolute", inset: "0", pointerEvents: "none" });
+  map.getCanvas().after(canvas);
+  const ctx = canvas.getContext("2d");
+  type Entry = { original: OfficialParcelFeature; paths: Path2D[] };
+  let visible: Entry[] = [];
+  let selected: GeoJSON.Geometry | null = null;
+  let batch: OfficialParcelFeature[] | null = null;
+
+  function clear() {
+    visible = [];
+    batch = null;
+    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  function project(geometry: GeoJSON.Geometry | null, width: number, height: number) {
+    if (!geometry || (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon")) return [];
+    const paths: Path2D[] = [];
+    for (const polygon of geometry.type === "Polygon"
+      ? [geometry.coordinates]
+      : geometry.coordinates) {
+      const path = new Path2D();
+      let left = Infinity,
+        top = Infinity,
+        right = -Infinity,
+        bottom = -Infinity;
+      for (const ring of polygon) {
+        if (ring.length < 4 || ring[0][0] !== ring.at(-1)?.[0] || ring[0][1] !== ring.at(-1)?.[1])
+          return [];
+        for (const [i, [lng, lat]] of ring.entries()) {
+          if (
+            !Number.isFinite(lng) ||
+            !Number.isFinite(lat) ||
+            Math.abs(lat) > 85 ||
+            Math.abs(lng) > 180
+          )
+            return [];
+          const { x, y } = map.project([lng, lat]);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return [];
+          left = Math.min(left, x);
+          top = Math.min(top, y);
+          right = Math.max(right, x);
+          bottom = Math.max(bottom, y);
+          if (i) path.lineTo(x, y);
+          else path.moveTo(x, y);
+        }
+        path.closePath();
+      }
+      if (right >= 0 && bottom >= 0 && left <= width && top <= height) paths.push(path);
+    }
+    return paths;
+  }
+  function paint() {
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    function draw(path: Path2D, active: boolean) {
+      if (!ctx) return;
+      ctx.fillStyle = active ? "rgba(255,119,19,0.26)" : "rgba(93,235,208,0.048)";
+      ctx.fill(path, "evenodd");
+      ctx.lineWidth = active ? 5 : 2.6;
+      ctx.strokeStyle = "rgba(5,36,46,0.55)";
+      ctx.stroke(path);
+      ctx.lineWidth = active ? 3.5 : 1.25;
+      ctx.strokeStyle = active ? "#ff8a25" : "#baf6e6";
+      ctx.stroke(path);
+    }
+    for (const entry of visible) for (const path of entry.paths) draw(path, false);
+    for (const entry of visible)
+      if (selected && entry.original.feature.geometry === selected)
+        for (const path of entry.paths) draw(path, true);
+  }
+  function show(features: OfficialParcelFeature[]) {
+    clear();
+    if (!ctx || map.isMoving()) return;
+    const { clientWidth: w, clientHeight: h } = map.getCanvas();
+    if (!w || !h) return;
+    const scale = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
+    ctx.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
+    ctx.lineJoin = "round";
+    for (const original of features) {
+      const paths = project(original.feature.geometry, w, h);
+      if (paths.length) visible.push({ original, paths });
+    }
+    batch = features;
+    paint();
+  }
+  return {
+    clear,
+    show,
+    highlight(geometry?: GeoJSON.Geometry | null) {
+      selected = geometry ?? null;
+      paint();
+    },
+    hits(features: OfficialParcelFeature[], point: mapboxgl.Point) {
+      if (
+        !ctx ||
+        batch !== features ||
+        !canvas.isConnected ||
+        !canvas.clientWidth ||
+        !canvas.clientHeight
+      )
+        return [];
+      const x = (point.x * canvas.width) / canvas.clientWidth,
+        y = (point.y * canvas.height) / canvas.clientHeight;
+      return visible
+        .filter((entry) => entry.paths.some((path) => ctx.isPointInPath(path, x, y, "evenodd")))
+        .map((entry) => entry.original.feature.properties ?? {});
+    },
+    exact(features: OfficialParcelFeature[], id: string) {
+      if (batch !== features || !/^csg:(lpi|parcel-key):/i.test(id)) return null;
+      const matches = visible.filter(({ original }) =>
+        officialFeatureMatchesSavedParcelId(id, original.layer, original.feature.properties),
+      );
+      if (matches.length !== 1) return null;
+      const { feature } = matches[0].original;
+      if (feature.properties?.propertyatlas_test_geometry || !feature.properties) return null;
+      return { geometry: feature.geometry, properties: feature.properties };
+    },
+    remove() {
+      clear();
+      canvas.remove();
+    },
+  };
+}
+
 export function MapCanvas({
   selectedId,
   onSelect,
@@ -427,6 +561,7 @@ export function MapCanvas({
     "csg-parcels": [],
     "kouga-zoning": [],
   });
+  const overlayRef = useRef<ReturnType<typeof createParcelOverlay> | null>(null);
   const styleReadyRef = useRef(false);
   const currentStyleRef = useRef<MapStyleId | null>(null);
   const [ready, setReady] = useState(false);
@@ -559,6 +694,9 @@ export function MapCanvas({
     const t1 = window.setTimeout(() => map.resize(), 400);
     const t2 = window.setTimeout(() => map.resize(), 1500);
 
+    const overlay = createParcelOverlay(map);
+    overlayRef.current = overlay;
+    map.on("movestart", overlay.clear);
     mapRef.current = map;
     currentStyleRef.current = mapStyle;
     return () => {
@@ -574,6 +712,9 @@ export function MapCanvas({
       searchHighlightMarkerRef.current?.remove();
       searchHighlightMarkerRef.current = null;
       styleReadyRef.current = false;
+      map.off("movestart", overlay.clear);
+      overlay.remove();
+      overlayRef.current = null;
       map.off("style.load", onStyleReady);
       map.remove();
       mapRef.current = null;
@@ -589,6 +730,7 @@ export function MapCanvas({
     if (currentStyleRef.current === mapStyle) return;
     currentStyleRef.current = mapStyle;
     styleReadyRef.current = false;
+    overlayRef.current?.clear();
     map.setStyle(STYLE_URLS[mapStyle]);
   }, [mapStyle]);
 
@@ -1247,6 +1389,7 @@ export function MapCanvas({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
+    overlayRef.current?.highlight(layers.csgParcels ? pickedGeometry : null);
     const source = map.getSource("picked-plot") as mapboxgl.GeoJSONSource | undefined;
     source?.setData(
       pickedGeometry && layers.csgParcels
@@ -1260,6 +1403,8 @@ export function MapCanvas({
     const map = mapRef.current;
     if (!map || !ready) return;
     const activeMap = map;
+    const overlay = overlayRef.current;
+    overlay?.clear();
     if (!layers.csgParcels && !layers.kougaZoning) {
       setLayerMessages({});
       onOfficialStatus?.({
@@ -1297,12 +1442,15 @@ export function MapCanvas({
         features,
       });
       officialFeaturesRef.current[id] = features.map((feature) => ({ layer: id, feature }));
+      if (id === "csg-parcels" && !testOnly && styleReadyRef.current)
+        overlay?.show(officialFeaturesRef.current[id]);
       publishOfficialFeatures();
       setOfficialDataVersion((version) => version + 1);
       return true;
     }
 
     function clearOfficialSource(id: "csg-parcels" | "kouga-zoning") {
+      if (id === "csg-parcels") overlay?.clear();
       const src = activeMap.getSource(id) as mapboxgl.GeoJSONSource | undefined;
       if (src) {
         src.setData({ type: "FeatureCollection", features: [] });
@@ -1399,6 +1547,7 @@ export function MapCanvas({
     }
 
     const load = async () => {
+      overlay?.clear();
       const b = map.getBounds();
       if (!b) return;
       const request = ++viewportRequest;
@@ -1499,12 +1648,14 @@ export function MapCanvas({
           map.easeTo({ center: point, zoom: 17.5, duration: 650 });
           return;
         }
-        if (map.isMoving()) return;
+        if (map.isMoving() || !styleReadyRef.current) return;
+        const originals = officialFeaturesRef.current["csg-parcels"];
+        const painted = overlay?.hits(originals, e.point) ?? [];
         const hits = map.queryRenderedFeatures(e.point, { layers: ["csg-parcels-fill"] });
         choose(
           plotAtTap(
-            officialFeaturesRef.current["csg-parcels"],
-            hits.map((h) => h.properties ?? {}),
+            originals,
+            painted.length ? [...painted, ...hits.map((h) => h.properties ?? {})] : [],
             point,
           ),
         );
@@ -1785,6 +1936,30 @@ export function MapCanvas({
         return;
       }
 
+      // Saved plots keep their canonical ID even when the native tile layer is delayed.
+      const drawn =
+        layers.csgParcels &&
+        overlayRef.current?.exact(
+          officialFeaturesRef.current["csg-parcels"],
+          officialReopenRequest.id,
+        );
+      if (
+        drawn &&
+        officialReopenRequest.lng !== undefined &&
+        officialReopenRequest.lat !== undefined &&
+        onSelectOfficial
+      ) {
+        clearOfficialSelectedFeature(map);
+        onSelect(null);
+        onSelectOfficial({
+          ...drawn,
+          source: officialLayerSource("csg-parcels"),
+          layer: "csg-parcels",
+          lngLat: [officialReopenRequest.lng, officialReopenRequest.lat],
+        });
+        onOfficialReopenStatus?.("resolved");
+        return;
+      }
       const match = findMatchingOfficialReopenFeature(map, officialReopenRequest);
       if (match) {
         const lngLat = featureSelectionPoint(match.feature, officialReopenRequest, map);
@@ -1820,6 +1995,8 @@ export function MapCanvas({
     layers.csgParcels,
     layers.kougaZoning,
     onOfficialReopenStatus,
+    clearOfficialSelectedFeature,
+    onSelect,
     onSelectOfficial,
     selectOfficialFeature,
   ]);
