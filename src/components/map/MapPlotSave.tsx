@@ -1,0 +1,86 @@
+import { useEffect, useRef, useState } from "react";
+import { Bookmark, BookmarkCheck, LoaderCircle } from "lucide-react";
+import { buildSavedParcelMapHref } from "@/lib/parcels/officialParcelId";
+import type { IndexedOfficialParcel } from "@/lib/search/officialParcelIndex";
+import { saveMapPlot } from "@/lib/workbench/saveMapPlot";
+
+export function MapPlotSave({
+  owner,
+  parcel,
+}: {
+  owner: string | null;
+  parcel: IndexedOfficialParcel;
+}) {
+  const [state, setState] = useState<"idle" | "busy" | "saved" | "existing" | "unknown">("idle");
+  const request = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      request.current?.abort();
+    },
+    [],
+  );
+  async function save() {
+    if (!owner || request.current || state !== "idle") return;
+    const controller = new AbortController();
+    request.current = controller;
+    setState("busy");
+    try {
+      const result = await saveMapPlot(owner, parcel, controller.signal);
+      if (!controller.signal.aborted) setState(result);
+    } catch {
+      if (!controller.signal.aborted) setState("unknown");
+    }
+  }
+  const action =
+    "inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-full border border-slate-300 bg-white px-2 text-xs font-bold text-[#102d3e] hover:bg-slate-50 sm:text-sm";
+  if (!owner) {
+    const target = buildSavedParcelMapHref(parcel.id, {
+      ...parcel.centroid,
+      erf: parcel.erf,
+      portion: parcel.portion,
+      zoom: 18,
+    });
+    return (
+      <a className={action} href={"/auth?redirect=" + encodeURIComponent(target)}>
+        Sign in to save
+      </a>
+    );
+  }
+  if (state === "unknown")
+    return (
+      <div role="alert" className="text-xs">
+        Save unconfirmed.{" "}
+        <a href="/dashboard" className="font-bold underline">
+          Check My Properties
+        </a>
+      </div>
+    );
+  if (state === "saved" || state === "existing")
+    return (
+      <a
+        href="/dashboard"
+        className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-full bg-[#def5ec] px-1 text-xs font-semibold leading-tight text-[#085b46]"
+      >
+        <BookmarkCheck size={17} />
+        <span role="status">
+          {state === "existing" ? "Already saved" : "Saved"}
+          <span className="block underline underline-offset-2">My Properties</span>
+        </span>
+      </a>
+    );
+  return (
+    <button type="button" className={action} onClick={save} disabled={state === "busy"}>
+      {state === "busy" ? (
+        <>
+          <LoaderCircle size={15} className="animate-spin" />
+          Saving…
+        </>
+      ) : (
+        <>
+          <Bookmark size={16} />
+          Save plot
+        </>
+      )}
+    </button>
+  );
+}

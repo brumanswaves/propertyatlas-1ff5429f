@@ -22,7 +22,14 @@ interface TopNavProps {
   onSignIn?: MouseEventHandler<HTMLAnchorElement>;
 }
 
-export function TopNav({ center, mobileCenter, onLogoClick, subtitle, signInHref = "/auth", onSignIn }: TopNavProps = {}) {
+export function TopNav({
+  center,
+  mobileCenter,
+  onLogoClick,
+  subtitle,
+  signInHref = "/auth",
+  onSignIn,
+}: TopNavProps = {}) {
   const { user } = useAuth();
   const { role } = useStaffAccess();
   const signedInLinks = [...staffNavigation(role), ...SIGNED_IN_NAV_LINKS];
@@ -45,7 +52,9 @@ export function TopNav({ center, mobileCenter, onLogoClick, subtitle, signInHref
           window.location.replace("/auth?signout=unconfirmed");
           return;
         }
-      } catch { /* Keep the error visible when local state is also unavailable. */ }
+      } catch {
+        /* Keep the error visible when local state is also unavailable. */
+      }
       setSignOutError("Sign-out did not complete. Check your connection and try again.");
       setSigningOut(false);
     }
@@ -70,7 +79,9 @@ export function TopNav({ center, mobileCenter, onLogoClick, subtitle, signInHref
     >
       <div
         className={
-          mapHeader ? "mx-auto flex max-w-[1600px] items-center justify-between gap-4" : "contents"
+          mapHeader
+            ? "mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-x-4 gap-y-2 md:flex-nowrap"
+            : "contents"
         }
       >
         <Link
@@ -86,9 +97,22 @@ export function TopNav({ center, mobileCenter, onLogoClick, subtitle, signInHref
           />
         </Link>
 
-        {center && <div className="hidden min-w-0 flex-1 md:block">{center}</div>}
+        {center && (
+          <div
+            className={
+              mobileCenter
+                ? "hidden min-w-0 flex-1 md:block"
+                : "order-last min-w-0 basis-full md:order-none md:flex-1"
+            }
+          >
+            {center}
+          </div>
+        )}
 
-        <nav className="hidden shrink-0 items-center gap-0.5 xl:flex" aria-label="Primary navigation">
+        <nav
+          className="hidden shrink-0 items-center gap-0.5 xl:flex"
+          aria-label="Primary navigation"
+        >
           {PRIMARY_NAV_LINKS.map((link) => (
             <Link
               key={link.to}
@@ -152,7 +176,7 @@ export function TopNav({ center, mobileCenter, onLogoClick, subtitle, signInHref
       </div>
 
       {mapHeader && (
-        <div className="mt-2 grid gap-1.5 md:hidden">
+        <div className="grid gap-1.5 md:hidden">
           {mobileCenter}
           {subtitle && (
             <div className="hidden rounded-xl bg-primary-foreground/[0.05] px-3 py-1.5 text-center text-[11px] font-medium text-primary-foreground/75 ring-1 ring-primary-foreground/10 sm:block">
@@ -227,14 +251,20 @@ export function TopNav({ center, mobileCenter, onLogoClick, subtitle, signInHref
                 <div className="grid grid-cols-2 gap-2">
                   <a
                     href={signInHref}
-                    onClick={(event) => { onSignIn?.(event); setOpen(false); }}
+                    onClick={(event) => {
+                      onSignIn?.(event);
+                      setOpen(false);
+                    }}
                     className="rounded-lg border border-border px-3 py-2 text-center text-xs font-medium"
                   >
                     Sign in
                   </a>
                   <a
                     href={signInHref}
-                    onClick={(event) => { onSignIn?.(event); setOpen(false); }}
+                    onClick={(event) => {
+                      onSignIn?.(event);
+                      setOpen(false);
+                    }}
                     className="rounded-lg bg-accent px-3 py-2 text-center text-xs font-semibold text-accent-foreground"
                   >
                     Start free
@@ -245,7 +275,14 @@ export function TopNav({ center, mobileCenter, onLogoClick, subtitle, signInHref
           </div>
         </>
       )}
-      {signOutError && <p role="alert" className="fixed inset-x-3 top-28 z-[80] mx-auto max-w-md rounded-md border border-destructive bg-background p-3 text-sm text-destructive">{signOutError}</p>}
+      {signOutError && (
+        <p
+          role="alert"
+          className="fixed inset-x-3 top-28 z-[80] mx-auto max-w-md rounded-md border border-destructive bg-background p-3 text-sm text-destructive"
+        >
+          {signOutError}
+        </p>
+      )}
     </header>
   );
 }

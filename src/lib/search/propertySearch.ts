@@ -12,11 +12,7 @@ export type PropertySearchConfidence =
   | "address_only"
   | "no_match";
 
-export type PropertySearchExactMatchBasis =
-  | "lpi"
-  | "parcel_key"
-  | "erf_portion_area"
-  | "erf_portion_singleton";
+export type PropertySearchExactMatchBasis = "lpi" | "parcel_key" | "erf_portion_area";
 
 export interface ParsedPropertyQuery {
   raw: string;
@@ -65,20 +61,6 @@ export interface OfficialParcelSearchOptions {
   loadedAreaTerms?: string[];
 }
 
-const KNOWN_ADDRESS_HINTS: Array<{
-  aliases: string[];
-  erfNumber: string;
-  portion: string;
-  areaText: string;
-}> = [
-  {
-    aliases: ["8 harbour road", "8 harbour drive"],
-    erfNumber: "962",
-    portion: "0",
-    areaText: "sea vista st francis bay eastern cape",
-  },
-];
-
 export function normalizePropertyText(value: string | number | null | undefined): string {
   return String(value ?? "")
     .trim()
@@ -96,7 +78,7 @@ function canonicalCode(value: string | undefined): string | undefined {
 }
 
 function parseCoordinate(normalized: string): { lat: number; lng: number } | undefined {
-  const match = normalized.match(/(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)/);
+  const match = normalized.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
   if (!match) return undefined;
   const first = Number(match[1]);
   const second = Number(match[2]);
@@ -111,8 +93,8 @@ export function parsePropertyQuery(query: string): ParsedPropertyQuery {
   const normalized = normalizePropertyText(query);
   const terms = normalized ? normalized.split(" ") : [];
   const compact = query.replace(/[^a-z0-9]/gi, "");
-  const lpi = canonicalCode(compact.match(/c\d{10,25}/i)?.[0]);
-  const parcelKey = canonicalCode(compact.match(/e[a-z0-9]{10,35}/i)?.[0]);
+  const lpi = canonicalCode(compact.match(/^[a-z]\d{20}$/i)?.[0]);
+  const parcelKey = canonicalCode(compact.match(/^e\d{3}[a-z0-9]{7,32}$/i)?.[0]);
   const coordinate = parseCoordinate(normalized);
 
   let erfNumber = normalized.match(/\berf\s+(\d+)\b/)?.[1];
@@ -129,29 +111,24 @@ export function parsePropertyQuery(query: string): ParsedPropertyQuery {
     erfNumber = normalized;
   } else if (!erfNumber) {
     const leadingErfArea = normalized.match(/^(\d{2,7})\s+(.+)$/);
-    if (leadingErfArea && /[a-z]/.test(leadingErfArea[2])) {
+    if (
+      leadingErfArea &&
+      /[a-z]/.test(leadingErfArea[2]) &&
+      !/\b(road|rd|street|st|avenue|ave|lane|drive|close|crescent|way|straat|weg|laan)\b/.test(
+        leadingErfArea[2],
+      )
+    ) {
       erfNumber = leadingErfArea[1];
     }
   }
 
-  let areaText = terms
-    .filter((term) => !["erf", "portion", erfNumber, portion].includes(term))
-    .join(" ");
-  for (const hint of KNOWN_ADDRESS_HINTS) {
-    if (hint.aliases.some((alias) => normalized.includes(alias))) {
-      erfNumber = hint.erfNumber;
-      portion = hint.portion;
-      areaText = `${areaText} ${hint.areaText}`.trim();
-    }
-  }
-
+  const areaText = normalized
+    .replace(/\berf\s+\d+\b/, "")
+    .replace(/\bportion\s+\d+\b/, "")
+    .replace(/^\d+\s*/, "")
+    .trim();
   const isAddressLike =
-    Boolean(normalized && /[a-z]/.test(normalized)) &&
-    !lpi &&
-    !parcelKey &&
-    (!erfNumber ||
-      KNOWN_ADDRESS_HINTS.some((hint) => hint.aliases.some((a) => normalized.includes(a))));
-
+    Boolean(normalized && /[a-z]/.test(normalized)) && !lpi && !parcelKey && !erfNumber;
   return {
     raw,
     normalized,
@@ -185,7 +162,7 @@ function areaTerms(value: string | undefined): string[] {
   return normalizePropertyText(value)
     .replace(/\bsaint\b/g, "st")
     .split(" ")
-    .filter((term) => term === "st" || term.length > 2);
+    .filter(Boolean);
 }
 
 function hasCompatibleAreaContext(
@@ -194,9 +171,23 @@ function hasCompatibleAreaContext(
 ): boolean {
   const queryTerms = areaTerms(areaText);
   if (!queryTerms.length) return false;
+  const aliases = [parcel.properties.MAJ_REGION, parcel.properties.MAJOR_REGION].filter(
+    (v): v is string =>
+      typeof v === "string" &&
+      !!v.trim() &&
+      normalizePropertyText(v) !== normalizePropertyText(parcel.municipality),
+  );
+  const names = [parcel.town, ...aliases];
+  if (
+    !names.some((name) => {
+      const tokens = areaTerms(name);
+      return tokens.length > 0 && tokens.every((t) => queryTerms.includes(t));
+    })
+  )
+    return false;
   const parcelTerms = new Set(
     areaTerms(
-      [parcel.town, parcel.municipality, parcel.province, parcel.displayAreaLabel]
+      [...names, parcel.municipality, parcel.province, parcel.displayAreaLabel]
         .filter(Boolean)
         .join(" "),
     ),
@@ -234,12 +225,13 @@ function scoreParcel(
     };
   }
 
+  if (parsed.lpi || parsed.parcelKey) return null;
   if (parsed.erfNumber) {
     if (parcel.erf !== parsed.erfNumber) return null;
     score += 250;
     reason = "Official erf number match";
     if (parsed.portion !== undefined) {
-      if ((parcel.portion ?? "0") !== parsed.portion) return null;
+      if (parcel.portion !== parsed.portion) return null;
       score += 120;
       reason = "Official erf and portion match";
     }
@@ -251,8 +243,10 @@ function scoreParcel(
         confidence = "exact_official_match";
         exactMatchBasis = "erf_portion_area";
         reason = "Official erf and portion match";
-      } else if (hits > 0) {
-        reason = "Official erf match with area context";
+      } else {
+        reason = hasCompatibleAreaContext(parcel, parsed.areaText)
+          ? "Town matches. Check the portion."
+          : "The town you entered does not match or is missing. Verify the location.";
       }
     } else if (options.loadedAreaTerms?.length || options.visibleAreaTerms?.length) {
       const terms = options.loadedAreaTerms ?? options.visibleAreaTerms ?? [];
@@ -282,8 +276,8 @@ export function rankParcelCandidates(
   return [...candidates].sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
     if (parsedQuery.portion !== undefined) {
-      const aPortion = (a.parcel.portion ?? "0") === parsedQuery.portion ? 1 : 0;
-      const bPortion = (b.parcel.portion ?? "0") === parsedQuery.portion ? 1 : 0;
+      const aPortion = a.parcel.portion === parsedQuery.portion ? 1 : 0;
+      const bPortion = b.parcel.portion === parsedQuery.portion ? 1 : 0;
       if (bPortion !== aPortion) return bPortion - aPortion;
     }
     return a.parcel.id.localeCompare(b.parcel.id);
@@ -332,15 +326,21 @@ function pointInRing(lng: number, lat: number, ring: Position[]): boolean {
   return inside;
 }
 
-function pointInGeometry(lng: number, lat: number, geometry: Geometry | null): boolean {
+export function pointInGeometry(lng: number, lat: number, geometry: Geometry | null): boolean {
   if (!geometry) return false;
   if (geometry.type === "Polygon") {
     const [outer, ...holes] = geometry.coordinates;
-    return pointInRing(lng, lat, outer) && !holes.some((ring) => pointInRing(lng, lat, ring));
+    return (
+      !!outer && pointInRing(lng, lat, outer) && !holes.some((ring) => pointInRing(lng, lat, ring))
+    );
   }
   if (geometry.type === "MultiPolygon") {
     return geometry.coordinates.some(([outer, ...holes]) => {
-      return pointInRing(lng, lat, outer) && !holes.some((ring) => pointInRing(lng, lat, ring));
+      return (
+        !!outer &&
+        pointInRing(lng, lat, outer) &&
+        !holes.some((ring) => pointInRing(lng, lat, ring))
+      );
     });
   }
   return false;
@@ -367,7 +367,7 @@ function pointToSegmentDistanceMeters(
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
-function ringDistanceMeters(lng: number, lat: number, ring: Position[]): number {
+export function ringDistanceMeters(lng: number, lat: number, ring: Position[]): number {
   if (ring.length < 2) return Number.POSITIVE_INFINITY;
   let best = Number.POSITIVE_INFINITY;
   for (let i = 0; i < ring.length - 1; i += 1) {
@@ -398,11 +398,15 @@ export function searchByCoordinate(
   parcelFeatures: IndexedOfficialParcel[] | OfficialParcelFeature[],
 ): PropertySearchResult | null {
   const parcels =
-    parcelFeatures.length > 0 && "parcel" in parcelFeatures[0]
+    parcelFeatures.length > 0 && "sourceLabel" in parcelFeatures[0]
       ? (parcelFeatures as IndexedOfficialParcel[])
       : buildOfficialParcelIndex(parcelFeatures as OfficialParcelFeature[]);
   // API callers pass lat/lng for readability; GeoJSON/Turf-style checks use [lng, lat].
-  const exactMatch = parcels.find((parcel) => pointInGeometry(lng, lat, parcel.geometry));
+  const containing = parcels.filter(
+    (p) => p.layer === "csg-parcels" && pointInGeometry(lng, lat, p.geometry),
+  );
+  if (containing.length > 1) return null;
+  const exactMatch = containing[0];
   if (exactMatch) {
     return buildPropertySearchResult(
       exactMatch,
@@ -412,6 +416,7 @@ export function searchByCoordinate(
   }
 
   const nearest = parcels
+    .filter((p) => p.layer === "csg-parcels")
     .map((parcel) => ({
       parcel,
       distanceMeters: distanceToGeometryMeters(lng, lat, parcel.geometry),
@@ -443,7 +448,9 @@ export function searchOfficialParcels(
       parsed.coordinate.lng,
       parcelIndex,
     );
-    return coordinateMatch ? [coordinateMatch] : [];
+    return coordinateMatch?.confidence === "address_inside_official_parcel"
+      ? [coordinateMatch]
+      : [];
   }
   const candidates = parcelIndex
     .map((parcel) => scoreParcel(parcel, parsed, options))
@@ -453,14 +460,7 @@ export function searchOfficialParcels(
     const areaExactMatches = ranked.filter(
       (candidate) => candidate.confidence === "exact_official_match",
     );
-    if (ranked.length === 1 && ranked[0].confidence !== "exact_official_match") {
-      ranked[0] = {
-        ...ranked[0],
-        confidence: "exact_official_match",
-        exactMatchBasis: "erf_portion_singleton",
-        matchReason: "Official erf and portion match",
-      };
-    } else if (areaExactMatches.length > 1) {
+    if (areaExactMatches.length > 1) {
       for (const candidate of ranked) {
         if (candidate.confidence === "exact_official_match") {
           candidate.confidence = "likely_nearby_parcel";
@@ -498,25 +498,29 @@ export function mergeOfficialParcelSearchResults(
   query: string,
   resultGroups: PropertySearchResult[][],
 ): PropertySearchResult[] {
-  const parsed = parsePropertyQuery(query);
   const combined = resultGroups.flat();
-  const matchingErfPortionIds = new Set(
-    parsed.erfNumber && parsed.portion !== undefined
-      ? combined
-          .filter(
-            (result) =>
-              result.fields.erf === parsed.erfNumber &&
-              (result.fields.portion ?? "0") === parsed.portion,
-          )
-          .map((result) => result.id)
-      : [],
+  // A group with two possible matches may already have downgraded both.
+  // Recheck all locations before deduplicating against a singleton local hit.
+  const parsed = parsePropertyQuery(query);
+  const areaIds = new Set(
+    combined
+      .filter(
+        (r) =>
+          r.exactMatchBasis === "erf_portion_area" ||
+          (r.parcel &&
+            parsed.erfNumber &&
+            parsed.portion !== undefined &&
+            parsed.erfNumber === r.parcel.erf &&
+            parsed.portion === r.parcel.portion &&
+            hasCompatibleAreaContext(r.parcel, parsed.areaText)),
+      )
+      .map((r) => r.id),
   );
-  const hasCombinedAmbiguity = matchingErfPortionIds.size > 1;
   const deduplicated = new Map<string, PropertySearchResult>();
 
   for (const result of combined) {
     const resolved =
-      hasCombinedAmbiguity && result.exactMatchBasis === "erf_portion_singleton"
+      areaIds.size > 1 && result.exactMatchBasis === "erf_portion_area"
         ? {
             ...result,
             confidence: "likely_nearby_parcel" as const,

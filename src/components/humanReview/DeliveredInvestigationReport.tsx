@@ -1,3 +1,4 @@
+import { stage } from "@/lib/buyerJourney";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { printDeliveredReport } from "@/lib/reports/printDeliveredReport";
 import { useAuth } from "@/lib/auth/useAuth";
@@ -45,6 +46,7 @@ function CustomerVersion({
   const registerPreview = useCallback((settlement: Promise<void>) => {
     settlements.current.push(settlement);
   }, []);
+  const [attempt, retry] = useState(0);
   const [version, setVersion] = useState<InvestigationReviewVersion | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -70,7 +72,10 @@ function CustomerVersion({
         ) {
           throw new Error("Report version unavailable");
         }
-        if (!controller.signal.aborted) setVersion(result);
+        if (!controller.signal.aborted) {
+          setVersion(result);
+          stage("report_open");
+        }
       } catch {
         if (!controller.signal.aborted) {
           setVersion(null);
@@ -80,11 +85,21 @@ function CustomerVersion({
     }
     void load();
     return () => controller.abort();
-  }, [orderId, versionId, userId]);
+  }, [orderId, versionId, userId, attempt]);
   if (error)
     return (
       <p role="alert">
         This delivered investigation version could not be loaded. No other report has been opened.
+        <button
+          type="button"
+          className="ml-2 min-h-11 font-semibold underline"
+          onClick={() => {
+            setError(false);
+            retry((n) => n + 1);
+          }}
+        >
+          Try this report again
+        </button>
       </p>
     );
   if (!version) return <p role="status">Loading your reviewed investigation...</p>;
@@ -95,6 +110,10 @@ function CustomerVersion({
           {printError}
         </p>
       )}
+      <p className="report-no-print mb-4 rounded-xl bg-[#eef5f3] p-4 text-sm leading-6 text-[#193d40]">
+        Before sharing a copy, check for personal details and any limits on sharing source material.
+        Use a private channel with your adviser.
+      </p>
       <SharedInvestigationReport
         onPreviewSettlement={registerPreview}
         version={version}

@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { CANONICAL_AREA_KEYS } from "@/lib/evidence/parcelArea";
 import { GUIDED_INVESTIGATION_STEPS } from "@/lib/investigation/guidedJourney";
 
 // Only scalar leaves used by list display/navigation. No investigation objects,
@@ -12,12 +13,23 @@ const displayKeys = [
   "municipality",
   "town",
   "majorRegion",
+  "minorRegion",
   "province",
   "lat",
   "latitude",
   "lng",
   "longitude",
 ] as const;
+// Select only the scalar parcel source and size fields, never the full saved file.
+export const sizePaths = {
+  sizeParcelId: "id",
+  sizeSource: "source",
+  sizeFallback: "rawProperties->propertyatlas_fallback",
+  sizeTest: "rawProperties->propertyatlas_test_geometry",
+  ...Object.fromEntries(
+    CANONICAL_AREA_KEYS.map((key, index) => ["sizeField" + index, "rawProperties->" + key]),
+  ),
+} as const;
 const progressPaths = {
   projectionVersion: "version",
   projectionParcelId: "parcelId",
@@ -33,11 +45,21 @@ const progressPaths = {
   lastMeaningfulActionAt: "investigation->lastMeaningfulActionAt",
   sitePotentialState: "sitePotential->progressState",
 } as const;
+const savedSizeFields = Object.entries(sizePaths).map(
+  ([alias, path]) => `${alias}:user_data->normalizedParcel->${path}`,
+);
+export const SAVED_PLOT_CHECK_SELECT = [
+  "user_id",
+  "parcel_id",
+  "created_at",
+  ...savedSizeFields,
+].join(",");
 export const DASHBOARD_METADATA_SELECT = [
   "user_id",
   "parcel_id",
   "created_at",
   ...displayKeys.map((key) => `${key}:user_data->${key}`),
+  ...savedSizeFields,
   ...Object.entries(progressPaths).map(
     ([alias, path]) => `${alias}:user_data->easyErfInvestigation->${path}`,
   ),
@@ -49,7 +71,10 @@ export type DashboardMetadata = {
   user_id: string;
   parcel_id: string;
   created_at: string | null;
-} & Record<DisplayKey, string | number | null> &
+} & Partial<
+  Record<keyof typeof sizePaths | `sizeField${number}`, string | number | boolean | null>
+> &
+  Record<DisplayKey, string | number | null> &
   Record<keyof typeof progressPaths, string | number | boolean | null>;
 export interface DashboardNote {
   user_id: string;
@@ -86,6 +111,7 @@ export function validateDashboardRows(data: unknown, owner: string): DashboardMe
     "parcel_id",
     "created_at",
     ...displayKeys,
+    ...Object.keys(sizePaths),
     ...Object.keys(progressPaths),
   ]);
   return data.map((row: unknown) => {

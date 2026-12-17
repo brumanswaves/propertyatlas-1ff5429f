@@ -1,3 +1,4 @@
+import { stage, ordersOpen } from "@/lib/buyerJourney";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -13,7 +14,11 @@ import { TopNav } from "@/components/layout/TopNav";
 import { Footer } from "@/components/layout/Footer";
 import { HumanReviewProof } from "@/components/humanReview/HumanReviewProof";
 import { supabase } from "@/integrations/supabase/client";
-import { pricingReturnPath, restorePricingSignInDraft, savePricingSignInDraft } from "@/lib/humanReview/signInHandoff";
+import {
+  pricingReturnPath,
+  restorePricingSignInDraft,
+  savePricingSignInDraft,
+} from "@/lib/humanReview/signInHandoff";
 import {
   DONE_FOR_YOU_INVESTIGATION_NAME,
   DONE_FOR_YOU_INVESTIGATION_TAGLINE,
@@ -26,6 +31,17 @@ import {
   type HumanReviewFocus,
   type HumanReviewIntendedUse,
 } from "@/lib/humanReview/scope";
+
+// Format gate for new checkout briefs only. Never infer ownership, existence,
+// the registered area or title from this value. Existing orders keep their IDs.
+function isConfirmedParcelId(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const id = value.trim();
+  const match =
+    /^csg:lpi:[a-z]\d{7}(\d{8})\d{5}$/i.exec(id) ??
+    /^csg:parcel-key:e\d{3}[a-z]\d{7}(\d{8})\d{6}$/i.exec(id);
+  return Boolean(match && Number(match[1]) > 0);
+}
 
 export const Route = createFileRoute("/pricing")({
   head: () => ({
@@ -54,6 +70,9 @@ const SIGN_IN_REQUIRED_MESSAGE =
 
 function PricingPage() {
   const router = useRouter();
+  useEffect(() => {
+    stage("scope_view");
+  }, []);
   const checkoutLifetime = useRef({ active: false, generation: 0, pending: false });
   const [focus, setFocus] = useState<HumanReviewFocus | null>(null);
   const [intendedUse, setIntendedUse] = useState<HumanReviewIntendedUse | null>(null);
@@ -119,8 +138,15 @@ function PricingPage() {
       if (!active) return;
       const nextOwner = user?.id ?? null;
       if (authOwner.current !== nextOwner) invalidateCheckout();
-      if (authOwner.current !== undefined && authOwner.current !== null && authOwner.current !== nextOwner) {
-        setFocus(null); setIntendedUse(null); setContext(""); setScopeAcknowledged(false);
+      if (
+        authOwner.current !== undefined &&
+        authOwner.current !== null &&
+        authOwner.current !== nextOwner
+      ) {
+        setFocus(null);
+        setIntendedUse(null);
+        setContext("");
+        setScopeAcknowledged(false);
       }
       authOwner.current = nextOwner;
       setSignedInUserId(nextOwner);
@@ -145,15 +171,26 @@ function PricingPage() {
   useEffect(() => {
     if (!authReady || !signedInUserId || !parcelId || !handoffDraftId) return;
     try {
-      const draft = restorePricingSignInDraft(window.sessionStorage, handoffDraftId, parcelId, signedInUserId);
+      const draft = restorePricingSignInDraft(
+        window.sessionStorage,
+        handoffDraftId,
+        parcelId,
+        signedInUserId,
+      );
       if (draft) {
-        setFocus(draft.focus); setIntendedUse(draft.intendedUse); setContext(draft.context);
+        setFocus(draft.focus);
+        setIntendedUse(draft.intendedUse);
+        setContext(draft.context);
         setScopeAcknowledged(false);
       } else {
-        setHandoffError("Your sign-in answers are unavailable in this tab. The selected property is retained; please check your questions before continuing.");
+        setHandoffError(
+          "Your sign-in answers are unavailable in this tab. The selected property is retained; please check your questions before continuing.",
+        );
       }
     } catch {
-      setHandoffError("Your browser could not restore your sign-in answers. The selected property is retained.");
+      setHandoffError(
+        "Your browser could not restore your sign-in answers. The selected property is retained.",
+      );
     }
     setHandoffDraftId(null);
   }, [authReady, signedInUserId, parcelId, handoffDraftId]);
@@ -163,11 +200,19 @@ function PricingPage() {
     if (!parcelId || (!focus && !context && !intendedUse)) return;
     try {
       const draftId = crypto.randomUUID();
-      savePricingSignInDraft(window.sessionStorage, draftId, { parcelId, ownerId: signedInUserId, focus, intendedUse, context });
+      savePricingSignInDraft(window.sessionStorage, draftId, {
+        parcelId,
+        ownerId: signedInUserId,
+        focus,
+        intendedUse,
+        context,
+      });
       event.currentTarget.href = `/auth?redirect=${encodeURIComponent(pricingReturnPath(window.location.search, draftId))}`;
     } catch {
       event.preventDefault();
-      setHandoffError("Your browser could not retain these answers for sign-in. Keep this page open and sign in in another tab before continuing.");
+      setHandoffError(
+        "Your browser could not retain these answers for sign-in. Keep this page open and sign in in another tab before continuing.",
+      );
     }
   }
 
@@ -176,21 +221,31 @@ function PricingPage() {
   }, [focus]);
 
   const propertyReference = propertyReferenceHint.trim() || parcelId || "";
-  const hasConfirmedParcel = Boolean(parcelId);
+  // This filters incomplete references. The server must verify the order and the property.
+  const hasConfirmedParcel = isConfirmedParcelId(parcelId);
   const selectedFocus = useMemo(
     () => HUMAN_REVIEW_FOCUS_OPTIONS.find((option) => option.id === focus) ?? null,
     [focus],
   );
+
   const canCheckout = Boolean(
+    ordersOpen() &&
     hasConfirmedParcel &&
-      focus &&
-      (focus !== "intended_use" || intendedUse) &&
-      context.length <= HUMAN_REVIEW_CONTEXT_MAX_LENGTH &&
-      scopeAcknowledged,
+    focus &&
+    (focus !== "intended_use" || intendedUse) &&
+    context.length <= HUMAN_REVIEW_CONTEXT_MAX_LENGTH &&
+    scopeAcknowledged,
   );
 
   async function startHumanReviewCheckout() {
-    if (!focus || !parcelId || !canCheckout || !checkoutLifetime.current.active || checkoutLifetime.current.pending) return;
+    if (
+      !focus ||
+      !parcelId ||
+      !canCheckout ||
+      !checkoutLifetime.current.active ||
+      checkoutLifetime.current.pending
+    )
+      return;
     const initiatingOwner = authOwner.current;
     if (!authReady || !initiatingOwner || signedInUserId !== initiatingOwner) {
       setCheckoutError(SIGN_IN_REQUIRED_MESSAGE);
@@ -198,9 +253,11 @@ function PricingPage() {
     }
     const generation = ++checkoutLifetime.current.generation;
     checkoutLifetime.current.pending = true;
-    const isCurrent = () => checkoutLifetime.current.active &&
+    const isCurrent = () =>
+      checkoutLifetime.current.active &&
       checkoutLifetime.current.generation === generation &&
       authOwner.current === initiatingOwner;
+    stage("checkout_start");
     setCheckoutLoading(true);
     setCheckoutError(null);
 
@@ -214,7 +271,9 @@ function PricingPage() {
       }
 
       if (userData.user.id !== initiatingOwner) {
-        throw new Error("Your account changed. Check your investigation answers before trying again.");
+        throw new Error(
+          "Your account changed. Check your investigation answers before trying again.",
+        );
       }
 
       setSignedInEmail(userData.user.email ?? null);
@@ -254,7 +313,12 @@ function PricingPage() {
       }
       window.location.assign(url.toString());
     } catch (error) {
-      if (isCurrent()) setCheckoutError(error instanceof Error ? error.message : "Secure checkout is unavailable.");
+      if (isCurrent()) {
+        stage("checkout_failure");
+        setCheckoutError(
+          error instanceof Error ? error.message : "Secure checkout is unavailable.",
+        );
+      }
     } finally {
       if (isCurrent()) {
         checkoutLifetime.current.pending = false;
@@ -263,7 +327,7 @@ function PricingPage() {
     }
   }
 
-  if (selectionReady && !hasConfirmedParcel) {
+  if (!selectionReady || !hasConfirmedParcel || !ordersOpen()) {
     return (
       <div className="flex min-h-screen flex-col bg-[#F7FBFF]">
         <TopNav signInHref={signInHref} onSignIn={prepareSignIn} />
@@ -275,8 +339,15 @@ function PricingPage() {
             <h1 className="mt-4 max-w-4xl text-balance text-3xl font-semibold tracking-tight sm:text-5xl">
               {DONE_FOR_YOU_INVESTIGATION_TAGLINE}
             </h1>
+            {!ordersOpen() && (
+              <p className="mt-4 text-sm font-semibold text-amber-200">
+                Paid orders are closed. Free property research is available.
+              </p>
+            )}
             <p className="mt-4 max-w-3xl text-sm leading-7 text-white/68 sm:text-base">
-              Easy Erf works through the standard property investigation for you and delivers the Human-Reviewed Easy Erf Report. First confirm the exact property: Erf numbers repeat across South Africa, so we will not start from a typed Erf number alone.
+              Erf numbers repeat across South Africa. Confirm the plot before ordering. For R999
+              once off, a reviewer checks the available records, explains any conflicts and lists
+              the questions to resolve before you commit.
             </p>
           </header>
 
@@ -292,25 +363,13 @@ function PricingPage() {
                   Property confirmation required
                 </div>
                 <h2 className="mt-2 text-2xl font-semibold tracking-tight text-[#0D1B2A]">
-                  Find the exact erf or address on the map first.
+                  Check which property you are buying.
                 </h2>
                 <p className="mt-2 max-w-3xl text-sm leading-6 text-[#64748B]">
-                  Search by address or Erf with location context. Review the highlighted parcel and official identifiers, open the correct property, then hand that confirmed parcel to Easy Erf.
+                  Check the erf number, portion and township against the seller’s documents. A
+                  street address or a map pin alone cannot confirm a parcel or sectional title unit.
                 </p>
               </div>
-            </div>
-            <div className="mt-6 grid gap-3 sm:grid-cols-3">
-              {[
-                ["1", "Search", "Use address search or Erf search with place context."],
-                ["2", "Review on map", "Check the highlighted parcel and official property details."],
-                ["3", "Confirm property", "Then choose the R999 done-for-you investigation."],
-              ].map(([number, title, body]) => (
-                <div key={number} className="rounded-[1.25rem] border border-[#0D1B2A]/10 bg-[#F7FBFF] p-4">
-                  <div className="grid h-7 w-7 place-items-center rounded-full bg-[#0D1B2A] text-xs font-bold text-white">{number}</div>
-                  <div className="mt-3 text-sm font-semibold text-[#0D1B2A]">{title}</div>
-                  <p className="mt-1 text-xs leading-5 text-[#64748B]">{body}</p>
-                </div>
-              ))}
             </div>
             <Link
               to="/"
@@ -337,27 +396,41 @@ function PricingPage() {
             {DONE_FOR_YOU_INVESTIGATION_TAGLINE}
           </h1>
           <p className="mt-4 max-w-3xl text-sm leading-7 text-white/68 sm:text-base">
-            This exact parcel is confirmed. Easy Erf will reuse anything already completed, work through the standard investigation as far as the evidence allows, and have a human reviewer check the result before delivery.
+            Check the identifier below against the seller’s records before paying. A human reviewer
+            will check the available evidence and flag any gaps.
           </p>
           <div className="mt-6 max-w-3xl rounded-[1.25rem] border border-white/10 bg-white/[0.06] p-4">
-            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Confirmed property</div>
+            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">
+              Property to check
+            </div>
             <div className="mt-1 text-sm font-semibold text-white">{propertyReference}</div>
             <div className="mt-1 break-all text-[11px] text-white/50">Parcel ID: {parcelId}</div>
             <p className="mt-2 text-xs leading-5 text-white/55">
-              The done-for-you investigation is locked to this parcel. If this is not the correct property, change it before payment.
+              The done-for-you investigation is locked to this parcel. If this is not the correct
+              property, change it before payment.
             </p>
-            <Link to="/" className="mt-3 inline-flex items-center gap-2 text-xs font-semibold text-[#FFB86B] hover:text-white">
+            <Link
+              to="/"
+              className="mt-3 inline-flex items-center gap-2 text-xs font-semibold text-[#FFB86B] hover:text-white"
+            >
               Change property on map <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
         </header>
 
-        <HumanReviewProof />
+        <details className="mt-5">
+          <summary className="min-h-11 cursor-pointer font-semibold">
+            View investigation scope and sample report
+          </summary>
+          <HumanReviewProof />
+        </details>
 
         <section className="mt-6 rounded-[1.5rem] border border-[#0D1B2A]/10 bg-white px-5 py-4 shadow-soft sm:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <div className="text-sm font-semibold text-[#0D1B2A]">Your investigation stays in your Easy Erf account</div>
+              <div className="text-sm font-semibold text-[#0D1B2A]">
+                Your investigation stays in your Easy Erf account
+              </div>
               <p className="mt-1 text-xs leading-5 text-[#64748B]">
                 {signedInEmail
                   ? `Signed in as ${signedInEmail}. Your paid investigation, progress and completed report will stay in this account.`
@@ -365,20 +438,33 @@ function PricingPage() {
               </p>
             </div>
             {authReady && !signedInEmail ? (
-              <a href={signInHref} onClick={prepareSignIn} className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-full border border-[#0D1B2A]/10 bg-[#F7FBFF] px-4 py-2 text-sm font-semibold text-[#0D1B2A] hover:border-[#FF6A00]/40">
+              <a
+                href={signInHref}
+                onClick={prepareSignIn}
+                className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-full border border-[#0D1B2A]/10 bg-[#F7FBFF] px-4 py-2 text-sm font-semibold text-[#0D1B2A] hover:border-[#FF6A00]/40"
+              >
                 Sign in / create account
               </a>
             ) : null}
           </div>
-          {handoffError && <p role="alert" className="mt-3 text-sm text-destructive">{handoffError}</p>}
+          {handoffError && (
+            <p role="alert" className="mt-3 text-sm text-destructive">
+              {handoffError}
+            </p>
+          )}
         </section>
 
         <section className="mt-5 rounded-[2rem] border border-[#0D1B2A]/10 bg-white p-5 shadow-soft sm:p-7">
           <div className="max-w-3xl">
-            <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">Step 1 · Tell us what matters most</div>
-            <h2 className="mt-2 text-2xl font-semibold tracking-tight text-[#0D1B2A]">Where should the reviewer put extra attention?</h2>
+            <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">
+              Step 1 · Tell us what matters most
+            </div>
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight text-[#0D1B2A]">
+              Where should the reviewer put extra attention?
+            </h2>
             <p className="mt-2 text-sm leading-6 text-[#64748B]">
-              Every R999 order includes the standard Easy Erf investigation. This choice sets the emphasis; it does not reduce the work to one narrow question.
+              Every R999 order includes the standard Easy Erf investigation. This choice sets the
+              emphasis; it does not reduce the work to one narrow question.
             </p>
           </div>
           <div className="mt-5 grid gap-3 md:grid-cols-3">
@@ -389,14 +475,24 @@ function PricingPage() {
                   key={option.id}
                   type="button"
                   onClick={() => setFocus(option.id)}
-                  className={selected ? "rounded-[1.35rem] border-2 border-[#FF6A00] bg-[#FFF7ED] p-5 text-left shadow-sm" : "rounded-[1.35rem] border border-[#0D1B2A]/10 bg-white p-5 text-left transition hover:border-[#FF6A00]/40 hover:bg-[#fffaf2]"}
+                  className={
+                    selected
+                      ? "rounded-[1.35rem] border-2 border-[#FF6A00] bg-[#FFF7ED] p-5 text-left shadow-sm"
+                      : "rounded-[1.35rem] border border-[#0D1B2A]/10 bg-white p-5 text-left transition hover:border-[#FF6A00]/40 hover:bg-[#fffaf2]"
+                  }
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <div className="text-base font-semibold text-[#0D1B2A]">{option.label}</div>
                       <p className="mt-2 text-sm leading-6 text-[#64748B]">{option.description}</p>
                     </div>
-                    <span className={selected ? "grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#FF6A00] text-white" : "grid h-6 w-6 shrink-0 place-items-center rounded-full border border-[#0D1B2A]/15 text-transparent"}>
+                    <span
+                      className={
+                        selected
+                          ? "grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#FF6A00] text-white"
+                          : "grid h-6 w-6 shrink-0 place-items-center rounded-full border border-[#0D1B2A]/15 text-transparent"
+                      }
+                    >
                       <Check className="h-3.5 w-3.5" />
                     </span>
                   </div>
@@ -406,14 +502,20 @@ function PricingPage() {
           </div>
           {focus === "intended_use" ? (
             <div className="mt-5 rounded-[1.5rem] border border-[#0D1B2A]/10 bg-[#F7FBFF] p-5">
-              <div className="text-sm font-semibold text-[#0D1B2A]">Choose the intended use to emphasize</div>
+              <div className="text-sm font-semibold text-[#0D1B2A]">
+                Choose the intended use to emphasize
+              </div>
               <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {HUMAN_REVIEW_INTENDED_USE_OPTIONS.map((option) => (
                   <button
                     key={option.id}
                     type="button"
                     onClick={() => setIntendedUse(option.id)}
-                    className={intendedUse === option.id ? "rounded-2xl border border-[#FF6A00] bg-white px-4 py-3 text-left text-sm font-semibold text-[#0D1B2A] ring-2 ring-[#FF6A00]/10" : "rounded-2xl border border-[#D9E6F2] bg-white px-4 py-3 text-left text-sm font-semibold text-[#0D1B2A] hover:border-[#FF6A00]/40"}
+                    className={
+                      intendedUse === option.id
+                        ? "rounded-2xl border border-[#FF6A00] bg-white px-4 py-3 text-left text-sm font-semibold text-[#0D1B2A] ring-2 ring-[#FF6A00]/10"
+                        : "rounded-2xl border border-[#D9E6F2] bg-white px-4 py-3 text-left text-sm font-semibold text-[#0D1B2A] hover:border-[#FF6A00]/40"
+                    }
                   >
                     {option.label}
                   </button>
@@ -424,10 +526,15 @@ function PricingPage() {
         </section>
 
         <section className="mt-5 rounded-[2rem] border border-[#0D1B2A]/10 bg-white p-5 shadow-soft sm:p-7">
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">Step 2 · Optional context</div>
-          <h2 className="mt-2 text-xl font-semibold tracking-tight text-[#0D1B2A]">Tell the reviewer what you are considering.</h2>
+          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">
+            Step 2 · Optional context
+          </div>
+          <h2 className="mt-2 text-xl font-semibold tracking-tight text-[#0D1B2A]">
+            Tell the reviewer what you are considering.
+          </h2>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-[#64748B]">
-            Example: “I’m considering buying this vacant erf and eventually building a family home.” This helps prioritize the investigation but does not create professional-advice scope.
+            Example: “I’m considering buying this vacant erf and eventually building a family home.”
+            This helps prioritize the investigation but does not create professional-advice scope.
           </p>
           <textarea
             value={context}
@@ -437,7 +544,9 @@ function PricingPage() {
             placeholder="Optional situation context"
             className="mt-4 w-full resize-y rounded-[1.25rem] border border-[#D9E6F2] bg-[#F7FBFF] px-4 py-3 text-sm leading-6 text-[#0D1B2A] outline-none focus:border-[#FF6A00]"
           />
-          <div className="mt-1 text-right text-[10px] text-[#64748B]">{context.length}/{HUMAN_REVIEW_CONTEXT_MAX_LENGTH}</div>
+          <div className="mt-1 text-right text-[10px] text-[#64748B]">
+            {context.length}/{HUMAN_REVIEW_CONTEXT_MAX_LENGTH}
+          </div>
         </section>
 
         <section className="mt-5 rounded-[2rem] border border-[#F59E0B]/30 bg-[#fffbeb] p-5 sm:p-7">
@@ -445,43 +554,73 @@ function PricingPage() {
             <CircleAlert className="mt-0.5 h-5 w-5 shrink-0 text-[#92400E]" />
             <div>
               <h2 className="text-lg font-semibold text-[#0D1B2A]">Clear scope boundary</h2>
-              <p className="mt-2 text-sm leading-6 text-[#0D1B2A]/72">{HUMAN_REVIEW_SCOPE_BOUNDARY}</p>
+              <p className="mt-2 text-sm leading-6 text-[#0D1B2A]/72">
+                {HUMAN_REVIEW_SCOPE_BOUNDARY}
+              </p>
             </div>
           </div>
           <div className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {HUMAN_REVIEW_NOT_INCLUDED.map((item) => (
-              <div key={item} className="rounded-2xl border border-[#F59E0B]/20 bg-white/80 px-4 py-3 text-xs leading-5 text-[#0D1B2A]/72">{item}</div>
+              <div
+                key={item}
+                className="rounded-2xl border border-[#F59E0B]/20 bg-white/80 px-4 py-3 text-xs leading-5 text-[#0D1B2A]/72"
+              >
+                {item}
+              </div>
             ))}
           </div>
           <p className="mt-4 text-xs leading-5 text-[#92400E]">
-            Easy Erf may use builder/QS/customer-supplied costs in deterministic scenario calculations, but the R999 investigation does not invent a construction quotation or per-m² build-cost estimate.
+            Easy Erf may use builder/QS/customer-supplied costs in deterministic scenario
+            calculations, but the R999 investigation does not invent a construction quotation or
+            per-m² build-cost estimate.
           </p>
           <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-2xl border border-[#F59E0B]/25 bg-white/90 p-4">
-            <input type="checkbox" checked={scopeAcknowledged} onChange={(event) => setScopeAcknowledged(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[#FF6A00]" />
-            <span className="text-sm leading-6 text-[#0D1B2A]"><strong>Required:</strong> {HUMAN_REVIEW_SCOPE_ACKNOWLEDGEMENT}</span>
+            <input
+              type="checkbox"
+              checked={scopeAcknowledged}
+              onChange={(event) => setScopeAcknowledged(event.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[#FF6A00]"
+            />
+            <span className="text-sm leading-6 text-[#0D1B2A]">
+              <strong>Required:</strong> {HUMAN_REVIEW_SCOPE_ACKNOWLEDGEMENT} I have checked that
+              the property identifier above is the one I want investigated.
+            </span>
           </label>
         </section>
 
         <section className="mt-5 overflow-hidden rounded-[2rem] border border-[#FF6A00]/30 bg-white shadow-soft">
           <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(20rem,0.55fr)]">
             <div className="p-5 sm:p-7">
-              <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">Your investigation brief</div>
-              <h2 className="mt-2 text-2xl font-semibold tracking-tight text-[#0D1B2A]">{selectedFocus?.label ?? "Choose an emphasis above"}</h2>
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-[#64748B]">Confirmed property: {propertyReference}</p>
+              <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">
+                Your investigation brief
+              </div>
+              <h2 className="mt-2 text-2xl font-semibold tracking-tight text-[#0D1B2A]">
+                {selectedFocus?.label ?? "Choose an emphasis above"}
+              </h2>
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-[#64748B]">
+                Confirmed property: {propertyReference}
+              </p>
               <p className="mt-1 break-all text-[11px] text-[#64748B]">Parcel ID: {parcelId}</p>
               <p className="mt-3 max-w-2xl text-sm font-medium leading-6 text-[#0D1B2A]">
-                The standard Easy Erf investigation is included. The selected option tells the reviewer where to spend extra attention.
+                The standard Easy Erf investigation is included. The selected option tells the
+                reviewer where to spend extra attention.
               </p>
               {focus === "intended_use" && intendedUse ? (
                 <p className="mt-3 rounded-2xl bg-[#F7FBFF] px-4 py-3 text-sm font-semibold text-[#0D1B2A]">
-                  Intended use: {HUMAN_REVIEW_INTENDED_USE_OPTIONS.find((option) => option.id === intendedUse)?.label}
+                  Intended use:{" "}
+                  {
+                    HUMAN_REVIEW_INTENDED_USE_OPTIONS.find((option) => option.id === intendedUse)
+                      ?.label
+                  }
                 </p>
               ) : null}
             </div>
             <div className="flex flex-col justify-center border-t border-[#0D1B2A]/10 bg-[#F7FBFF] p-5 lg:border-l lg:border-t-0 sm:p-7">
               <div className="flex items-end gap-2">
                 <span className="text-4xl font-semibold tracking-tight text-[#0D1B2A]">R999</span>
-                <span className="pb-1 text-xs text-[#64748B]">once-off · one property · no subscription</span>
+                <span className="pb-1 text-xs text-[#64748B]">
+                  once-off · one property · no subscription
+                </span>
               </div>
               <button
                 type="button"
@@ -489,18 +628,38 @@ function PricingPage() {
                 onClick={() => void startHumanReviewCheckout()}
                 className="mt-4 inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-[#FF6A00] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#ff7d1f] disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {checkoutLoading ? "Opening secure checkout…" : "Investigate this property for me · R999"}
+                {checkoutLoading
+                  ? "Opening secure checkout…"
+                  : "Investigate this property for me · R999"}
                 <ArrowUpRight className="h-4 w-4" />
               </button>
-              {!focus ? <p className="mt-2 text-xs text-[#64748B]">Choose what matters most first.</p> : null}
-              {focus === "intended_use" && !intendedUse ? <p className="mt-2 text-xs text-[#64748B]">Choose the intended use first.</p> : null}
-              {focus && (focus !== "intended_use" || intendedUse) && !scopeAcknowledged ? <p className="mt-2 text-xs text-[#64748B]">Acknowledge the investigation scope before checkout.</p> : null}
-              {checkoutError ? <p className="mt-2 text-xs font-medium text-destructive">{checkoutError}</p> : null}
+              {!focus ? (
+                <p className="mt-2 text-xs text-[#64748B]">Choose what matters most first.</p>
+              ) : null}
+              {focus === "intended_use" && !intendedUse ? (
+                <p className="mt-2 text-xs text-[#64748B]">Choose the intended use first.</p>
+              ) : null}
+              {focus && (focus !== "intended_use" || intendedUse) && !scopeAcknowledged ? (
+                <p className="mt-2 text-xs text-[#64748B]">
+                  Acknowledge the investigation scope before checkout.
+                </p>
+              ) : null}
+              {checkoutError ? (
+                <p className="mt-2 text-xs font-medium text-destructive">{checkoutError}</p>
+              ) : null}
               {checkoutError === SIGN_IN_REQUIRED_MESSAGE ? (
-                <a href={signInHref} onClick={prepareSignIn} className="mt-2 inline-flex text-xs font-semibold text-[#0D1B2A] underline decoration-[#FF6A00]/40 underline-offset-4">Sign in, then return to this property</a>
+                <a
+                  href={signInHref}
+                  onClick={prepareSignIn}
+                  className="mt-2 inline-flex text-xs font-semibold text-[#0D1B2A] underline decoration-[#FF6A00]/40 underline-offset-4"
+                >
+                  Sign in, then return to this property
+                </a>
               ) : null}
               <p className="mt-3 text-[11px] leading-5 text-[#64748B]">
-                One-time R999 payment. No recurring subscription. Stripe handles payment only. Your confirmed property and investigation brief stay in Easy Erf. After payment you return to My Reports.
+                One-time R999 payment. No recurring subscription. Stripe handles payment only. Your
+                confirmed property and investigation brief stay in Easy Erf. After payment you
+                return to My Reports.
               </p>
             </div>
           </div>
@@ -508,9 +667,13 @@ function PricingPage() {
 
         <section className="mt-5 rounded-[1.75rem] border border-[#0D1B2A]/10 bg-white p-5">
           <FileCheck2 className="h-5 w-5 text-[#FF6A00]" />
-          <h2 className="mt-3 text-lg font-semibold text-[#0D1B2A]">Already started the investigation yourself?</h2>
+          <h2 className="mt-3 text-lg font-semibold text-[#0D1B2A]">
+            Already started the investigation yourself?
+          </h2>
           <p className="mt-2 text-sm leading-6 text-[#64748B]">
-            We do not throw that work away. The done-for-you service uses the same confirmed parcel and property file, reviews what is already complete, then continues the standard investigation from there.
+            We do not throw that work away. The done-for-you service uses the same confirmed parcel
+            and property file, reviews what is already complete, then continues the standard
+            investigation from there.
           </p>
         </section>
       </main>

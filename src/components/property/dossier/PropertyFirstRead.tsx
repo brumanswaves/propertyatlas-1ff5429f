@@ -1,3 +1,4 @@
+import { BuyerCheck } from "./BuyerCheck";
 import type { ReactNode } from "react";
 import {
   ArrowRight,
@@ -17,6 +18,7 @@ import {
 import { cn } from "@/lib/utils";
 import {
   resolveParcelArea,
+  statedAreaAliases,
   type ResolvedParcelArea,
 } from "@/lib/evidence/parcelArea";
 import {
@@ -73,6 +75,7 @@ export interface PropertyFirstReadModel {
 }
 
 export interface PropertyFirstReadProps {
+  savedSizeWarning?: string | null;
   parcel: NormalizedOfficialParcel;
   displayTitle: string;
   displaySubtitle?: string | null;
@@ -126,7 +129,8 @@ function areaFactLabel(area: ResolvedParcelArea): string {
 
 function liveAssets(assets: ErfAsset[]): ErfAsset[] {
   return assets.filter(
-    (asset) => asset.status !== "deleted" && asset.status !== "archived" && asset.status !== "failed",
+    (asset) =>
+      asset.status !== "deleted" && asset.status !== "archived" && asset.status !== "failed",
   );
 }
 
@@ -238,9 +242,9 @@ function buildEvidenceStatuses(
         ? "A recorded document supports the zone."
         : zoningOfficialPolygonSupported
           ? "An official planning polygon supports the zone; confirm property-specific restrictions."
-        : facts.zoningWorkingAssumption
-          ? "The selected zone is an assumption until property-specific evidence is attached."
-          : "Published municipal rules do not confirm rights for this erf.",
+          : facts.zoningWorkingAssumption
+            ? "The selected zone is an assumption until property-specific evidence is attached."
+            : "Published municipal rules do not confirm rights for this erf.",
       tone: zoningSupported
         ? "supported"
         : facts.zoningWorkingAssumption
@@ -281,7 +285,11 @@ function buildEvidenceStatuses(
         : facts.scenarioCount > 0
           ? "Choose a saved scenario when it is ready for the report."
           : "No strategy scenario has been saved.",
-      tone: facts.hasChosenScenario ? "supported" : facts.scenarioCount > 0 ? "progress" : "missing",
+      tone: facts.hasChosenScenario
+        ? "supported"
+        : facts.scenarioCount > 0
+          ? "progress"
+          : "missing",
     },
     {
       id: "site-potential",
@@ -366,7 +374,10 @@ export function buildPropertyFirstReadModel({
   assets,
   savedEvidence,
   chosenScenario,
-}: Omit<PropertyFirstReadProps, "mapSlot" | "onInvestigate" | "onOpenExpertTools">): PropertyFirstReadModel {
+}: Omit<
+  PropertyFirstReadProps,
+  "mapSlot" | "onInvestigate" | "onOpenExpertTools"
+>): PropertyFirstReadModel {
   const facts = deriveInvestigationFacts(investigationInput);
   const area = resolveParcelArea(parcel.rawProperties);
   const coordinates = [
@@ -455,6 +466,18 @@ const SUMMARY_CARDS = [
 
 export function PropertyFirstRead(props: PropertyFirstReadProps) {
   const model = buildPropertyFirstReadModel(props);
+  const identityUncertain = model.evidenceStatuses.some(
+    (s) => s.id === "identity" && s.tone === "uncertain",
+  );
+  const raw = props.parcel.rawProperties;
+  const conflictingAreas = new Set(statedAreaAliases(raw).map((field) => field.value)).size > 1;
+  const canCompare =
+    !props.savedSizeWarning &&
+    props.parcel.source === "csg" &&
+    !identityUncertain &&
+    !conflictingAreas &&
+    !model.area?.approximate &&
+    !raw?.propertyatlas_test_geometry;
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6 pb-8">
@@ -465,33 +488,49 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
               <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFB86B] ring-1 ring-white/10">
                 <ShieldCheck className="h-4 w-4" /> Property first read
               </div>
-              <h1 className="mt-5 text-3xl font-semibold tracking-tight md:text-5xl">{model.title}</h1>
-              {props.takeoverSlot && <div className="mt-4">{props.takeoverSlot}</div>}
-              {model.addressLine && (
-                <p className="mt-3 text-lg font-medium text-white/88">{model.addressLine}</p>
-              )}
+              <h1 className="mt-5 text-3xl font-semibold tracking-tight md:text-5xl">
+                {model.title}
+              </h1>
               {model.placeLine && (
                 <p className="mt-2 flex items-start gap-2 text-sm leading-6 text-white/62">
                   <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#FF8A33]" />
                   {model.placeLine}
                 </p>
               )}
-              <div className="mt-5 flex flex-wrap gap-2">
-                <span className="rounded-full bg-emerald-400/12 px-3 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-300/20">
-                  {props.parcel.sourceLabel}
-                </span>
-                {model.area && (
-                  <span className="rounded-full bg-white/8 px-3 py-1.5 text-xs font-semibold text-white/78 ring-1 ring-white/10">
-                    {formatArea(model.area.areaM2)} · {areaSourceLabel(model.area)}
-                  </span>
+              <BuyerCheck
+                key={props.parcel.id}
+                areaLabel={
+                  model.area
+                    ? model.area.areaM2.toLocaleString("en-ZA", { maximumFractionDigits: 2 }) +
+                      " m² · " +
+                      areaSourceLabel(model.area)
+                    : null
+                }
+                comparableAreaM2={canCompare ? model.area?.areaM2 : undefined}
+                areaWarning={
+                  conflictingAreas
+                    ? "Source areas disagree. Check the survey diagram before comparing sizes."
+                    : (props.savedSizeWarning ?? model.area?.warning)
+                }
+                source={props.parcel.sourceLabel}
+                identityUncertain={identityUncertain}
+                hasTitleEvidence={model.evidenceStatuses.some(
+                  (s) => s.id === "ownership" && s.tone === "supported",
                 )}
-              </div>
+                hasZoningEvidence={model.evidenceStatuses.some(
+                  (s) => s.id === "zoning" && s.tone === "supported",
+                )}
+              />
+              {props.takeoverSlot && <div className="mt-4">{props.takeoverSlot}</div>}
+              {model.addressLine && (
+                <p className="mt-3 text-lg font-medium text-white/88">{model.addressLine}</p>
+              )}
             </div>
             <div className="mt-8">
               <p className="max-w-xl text-sm leading-6 text-white/68">
                 Investigate this property yourself with Guided Investigation. Gather records and
-                review the evidence at your own pace. This first read stays read-only until you choose
-                to investigate.
+                review the evidence at your own pace. This first read stays read-only until you
+                choose to investigate.
               </p>
               <div className="mt-5 flex flex-wrap gap-3">
                 <button
@@ -519,8 +558,13 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
       <section aria-labelledby="property-facts-heading">
         <div className="flex items-end justify-between gap-4">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">Canonical parcel</p>
-            <h2 id="property-facts-heading" className="mt-1 text-2xl font-semibold tracking-tight text-[#0D1B2A]">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">
+              Canonical parcel
+            </p>
+            <h2
+              id="property-facts-heading"
+              className="mt-1 text-2xl font-semibold tracking-tight text-[#0D1B2A]"
+            >
               Property facts
             </h2>
           </div>
@@ -528,9 +572,16 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
         </div>
         <dl className="mt-4 grid overflow-hidden rounded-lg border border-[#0D1B2A]/10 bg-white shadow-[0_18px_50px_-42px_rgba(13,27,42,0.5)] sm:grid-cols-2 lg:grid-cols-3">
           {model.facts.map((fact) => (
-            <div key={fact.label} className="min-w-0 border-b border-r border-[#0D1B2A]/8 p-4 last:border-b-0">
-              <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#64748B]">{fact.label}</dt>
-              <dd className="mt-1 break-words text-sm font-semibold text-[#0D1B2A]">{fact.value}</dd>
+            <div
+              key={fact.label}
+              className="min-w-0 border-b border-r border-[#0D1B2A]/8 p-4 last:border-b-0"
+            >
+              <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#64748B]">
+                {fact.label}
+              </dt>
+              <dd className="mt-1 break-words text-sm font-semibold text-[#0D1B2A]">
+                {fact.value}
+              </dd>
               {fact.note && <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/55">{fact.note}</p>}
             </div>
           ))}
@@ -547,8 +598,13 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
       <section aria-labelledby="evidence-status-heading">
         <div className="flex items-end justify-between gap-4">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">Recorded state only</p>
-            <h2 id="evidence-status-heading" className="mt-1 text-2xl font-semibold tracking-tight text-[#0D1B2A]">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">
+              Recorded state only
+            </p>
+            <h2
+              id="evidence-status-heading"
+              className="mt-1 text-2xl font-semibold tracking-tight text-[#0D1B2A]"
+            >
               Evidence status
             </h2>
           </div>
@@ -556,10 +612,18 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {model.evidenceStatuses.map((item) => (
-            <article key={item.id} className="rounded-lg border border-[#0D1B2A]/10 bg-white p-4 shadow-[0_16px_42px_-38px_rgba(13,27,42,0.45)]">
+            <article
+              key={item.id}
+              className="rounded-lg border border-[#0D1B2A]/10 bg-white p-4 shadow-[0_16px_42px_-38px_rgba(13,27,42,0.45)]"
+            >
               <div className="flex items-start justify-between gap-3">
                 <h3 className="text-sm font-semibold text-[#0D1B2A]">{item.label}</h3>
-                <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ring-1", STATUS_STYLES[item.tone])}>
+                <span
+                  className={cn(
+                    "shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ring-1",
+                    STATUS_STYLES[item.tone],
+                  )}
+                >
                   {item.status}
                 </span>
               </div>
@@ -569,23 +633,38 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
         </div>
       </section>
 
-      <section className="rounded-lg border border-[#0D1B2A]/10 bg-[#F4F8FC] p-5 md:p-6" aria-labelledby="planning-snapshot-heading">
+      <section
+        className="rounded-lg border border-[#0D1B2A]/10 bg-[#F4F8FC] p-5 md:p-6"
+        aria-labelledby="planning-snapshot-heading"
+      >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">Provenance visible</p>
-            <h2 id="planning-snapshot-heading" className="mt-1 text-2xl font-semibold tracking-tight text-[#0D1B2A]">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">
+              Provenance visible
+            </p>
+            <h2
+              id="planning-snapshot-heading"
+              className="mt-1 text-2xl font-semibold tracking-tight text-[#0D1B2A]"
+            >
               Planning snapshot
             </h2>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-[#0D1B2A]/65">{model.planningSummary}</p>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-[#0D1B2A]/65">
+              {model.planningSummary}
+            </p>
           </div>
           <Ruler className="h-7 w-7 shrink-0 text-[#0D1B2A]/28" />
         </div>
         {model.planningRows.length > 0 ? (
           <div className="mt-5 overflow-hidden rounded-lg border border-[#0D1B2A]/10 bg-white">
             {model.planningRows.map((row) => (
-              <div key={`${row.label}-${row.value}`} className="grid gap-2 border-b border-[#0D1B2A]/8 p-4 last:border-b-0 md:grid-cols-[1fr_0.8fr_1.25fr]">
+              <div
+                key={`${row.label}-${row.value}`}
+                className="grid gap-2 border-b border-[#0D1B2A]/8 p-4 last:border-b-0 md:grid-cols-[1fr_0.8fr_1.25fr]"
+              >
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#64748B]">{row.label}</div>
+                  <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#64748B]">
+                    {row.label}
+                  </div>
                   <div className="mt-1 text-sm font-semibold text-[#0D1B2A]">{row.value}</div>
                 </div>
                 <div className="text-xs font-semibold leading-5 text-amber-800">{row.state}</div>
@@ -596,7 +675,8 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
         ) : (
           <div className="mt-5 flex items-start gap-3 rounded-lg border border-dashed border-[#0D1B2A]/18 bg-white/72 p-4 text-sm leading-6 text-[#0D1B2A]/62">
             <CircleAlert className="mt-0.5 h-5 w-5 shrink-0 text-[#FF6A00]" />
-            No planning controls are shown because no supported zone or working assumption is recorded.
+            No planning controls are shown because no supported zone or working assumption is
+            recorded.
           </div>
         )}
       </section>
@@ -604,8 +684,13 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
       <section aria-labelledby="workspace-summary-heading">
         <div className="flex items-end justify-between gap-4">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">At a glance</p>
-            <h2 id="workspace-summary-heading" className="mt-1 text-2xl font-semibold tracking-tight text-[#0D1B2A]">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">
+              At a glance
+            </p>
+            <h2
+              id="workspace-summary-heading"
+              className="mt-1 text-2xl font-semibold tracking-tight text-[#0D1B2A]"
+            >
               Erf file summary
             </h2>
           </div>
@@ -627,9 +712,12 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
           <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-[#FFB86B]">
             <CheckCircle2 className="h-4 w-4" /> Ready when you are
           </div>
-          <h2 className="mt-3 text-2xl font-semibold tracking-tight">Turn this first read into a guided investigation.</h2>
+          <h2 className="mt-3 text-2xl font-semibold tracking-tight">
+            Turn this first read into a guided investigation.
+          </h2>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-white/66">
-            Easy Erf will preserve the current investigation and continue from the next recorded task. Opening this overview alone does not mark work as started.
+            Easy Erf will preserve the current investigation and continue from the next recorded
+            task. Opening this overview alone does not mark work as started.
           </p>
         </div>
         <button

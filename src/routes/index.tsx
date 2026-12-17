@@ -1,9 +1,13 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MapPlotSave } from "@/components/map/MapPlotSave";
+import { PlotCard } from "@/components/map/PlotCard";
+import type { PlotPick } from "@/lib/search/plotAtTap";
+import { SampleReport } from "@/components/humanReview/HumanReviewProof";
+import { StandExample } from "@/components/home/StandExample";
 import type { Geometry } from "geojson";
 import { LocateFixed, X } from "lucide-react";
 import {
-  MapCanvas,
   type MapDebugStatus,
   type MapLayers,
   type MapStyleId,
@@ -13,11 +17,11 @@ import {
   type SearchHighlightOfficialParcel,
   type SearchHighlightStatus,
 } from "@/components/map/MapCanvas";
-import { SearchBar } from "@/components/map/SearchBar";
+import { BuyerHome } from "@/components/home/BuyerHome";
+import { stage } from "@/lib/buyerJourney";
+import { SearchBar, type SearchStart } from "@/components/map/SearchBar";
 import { DEFAULT_FILTERS, type Filters } from "@/components/map/FilterPanel";
 import { LayerSwitcher, DEFAULT_LAYERS, DEMO_LAYERS } from "@/components/map/LayerSwitcher";
-import { PropertyPanel } from "@/components/property/PropertyPanel";
-import { OfficialParcelPanel } from "@/components/property/OfficialParcelPanel";
 import { TopNav } from "@/components/layout/TopNav";
 import { getProperty, type Property } from "@/data/properties";
 import { Toaster } from "@/components/ui/sonner";
@@ -49,19 +53,32 @@ import {
 } from "@/lib/parcels/selectedParcelBoundary";
 import { WorkspaceCloudSync } from "@/components/workbench/WorkspaceCloudSync";
 
+// Load the map and research workspace only after the visitor asks for them.
+const MapCanvas = lazy(async () => ({
+  default: (await import("@/components/map/MapCanvas")).MapCanvas,
+}));
+const OfficialParcelPanel = lazy(async () => ({
+  default: (await import("@/components/property/OfficialParcelPanel")).OfficialParcelPanel,
+}));
+const PropertyPanel = lazy(async () => ({
+  default: (await import("@/components/property/PropertyPanel")).PropertyPanel,
+}));
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: `${BRAND.site} - ${BRAND.tagline}` },
+      { title: `Find an erf in South Africa and check before you buy | ${BRAND.site}` },
       {
         name: "description",
-        content: `${BRAND.copy.shortPitch} Click an erf, understand public facts, compare the market, save evidence, and follow due diligence steps.`,
+        content:
+          "Search by erf number and town. Check the property outline where available, explore a sample report and see what to ask before making an offer.",
       },
-      { property: "og:title", content: `${BRAND.site} - ${BRAND.tagline}` },
+      {
+        property: "og:title",
+        content: `Find an erf in South Africa and check before you buy | ${BRAND.site}`,
+      },
       {
         property: "og:description",
-        content:
-          "South Africa's property intelligence platform. Search, research, compare, save evidence.",
+        content: "Check the erf and the evidence before making an offer in South Africa.",
       },
       { property: "og:type", content: "website" },
       { property: "og:url", content: "/" },
@@ -117,7 +134,12 @@ function geometryBounds(geometry: Geometry | null): [number, number, number, num
 
 function AtlasHome() {
   const { user, loading } = useAuth();
-  if (loading) return <div role="status">Loading your property workspace…</div>;
+  if (loading)
+    return (
+      <main role="status" className="grid h-dvh place-items-center bg-[#0D1B2A] text-white">
+        Preparing the map…
+      </main>
+    );
   // Retained map state from another account is not deliberate selection.
   // Remount also invalidates pending map callbacks and selection lifetimes.
   return <AccountPropertyMap key={user?.id ?? "signed-out"} userId={user?.id ?? null} />;
@@ -125,19 +147,47 @@ function AtlasHome() {
 
 function AccountPropertyMap({ userId }: { userId: string | null }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [closeView, setCloseView] = useState(false);
+  const [pick, setPick] = useState<PlotPick | null>(null);
+  const [reloadParcels, setReloadParcels] = useState(0);
+  const sample = useRef<HTMLDialogElement>(null);
+  const hasMap = Boolean(import.meta.env.VITE_MAPBOX_ACCESS_TOKEN);
+  useEffect(() => {
+    if (hasMap) {
+      stage("visit");
+      stage("map_open");
+    }
+  }, [hasMap]);
+  const resetPick = useCallback(() => {
+    setPick(null);
+    setLocateRequestId(0);
+    setLocateMessage(null);
+  }, []);
+  const pickPlot = useCallback((result: PlotPick) => {
+    setPick(result);
+    setLocateRequestId(0);
+    setLocateMessage(null);
+    if (result.kind === "plot") {
+      setAddressSearchTarget(null);
+      setSearchHighlight(null);
+      setSearchHighlightStatus("idle");
+    }
+  }, []);
+  const [entry, setEntry] = useState<SearchStart | "map" | null>(null);
   const [desktopSearchOpen, setDesktopSearchOpen] = useState(false);
   const [selectedOfficial, setSelectedOfficial] = useState<OfficialFeatureSelection | null>(null);
   useEffect(() => {
     const restore = () => {
       const location = readPropertyJourneyLocation(userId);
+      resetPick();
+      setAddressSearchTarget(null);
       setSelectedOfficial(location?.selection ?? null);
       setSelectedId(null);
     };
     restore();
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
-  }, [userId]);
+  }, [userId, resetPick]);
   useEffect(() => {
     if (!selectedOfficial || hasParcelBoundary(selectedOfficial.geometry)) return;
     let active = true;
@@ -235,17 +285,20 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
     (id: string | null) => {
       setSelectedId(id);
       if (id) {
+        resetPick();
+        setAddressSearchTarget(null);
         setSelectedOfficial(null);
         setSearchHighlight(null);
         setSearchHighlightStatus("idle");
         clearSavedReopenState();
       }
     },
-    [clearSavedReopenState],
+    [clearSavedReopenState, resetPick],
   );
 
   const handleOfficialSelect = useCallback(
     (sel: OfficialFeatureSelection | null) => {
+      resetPick();
       setSelectedOfficial(sel);
       writePropertyJourneyLocation({
         userId,
@@ -255,6 +308,7 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
         stepId: null,
       });
       if (sel) {
+        setAddressSearchTarget(null);
         setSelectedId(null);
         setSearchHighlight(null);
         setSearchHighlightStatus("idle");
@@ -263,7 +317,7 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
         clearSavedReopenUrl();
       }
     },
-    [clearSavedReopenUrl, userId],
+    [clearSavedReopenUrl, userId, resetPick],
   );
 
   const selected = selectedId ? (getProperty(selectedId) ?? null) : null;
@@ -308,6 +362,7 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
       const lngLat = selectionPointForParcel(parcel);
       if (!lngLat) return;
       setSelectedId(null);
+      setAddressSearchTarget(null);
       handleOfficialSelect({
         source: parcel.sourceLabel as OfficialFeatureSelection["source"],
         layer: parcel.layer as OfficialFeatureSelection["layer"],
@@ -326,35 +381,43 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
     [clearSavedReopenUrl, handleOfficialSelect, officialParcelIndex],
   );
 
-  const handleOfficialSearchHighlight = useCallback((result: PropertySearchResult) => {
-    const parcel = result.parcel;
-    if (!parcel) return;
-    const lngLat = selectionPointForParcel(parcel);
-    if (!lngLat) return;
-    setSelectedId(null);
-    setSelectedOfficial(null);
-    setRequestedOfficialParcel(null);
-    setOfficialReopenStatus("idle");
-    setSearchHighlightStatus("searching");
-    setSearchHighlight({
-      id: parcel.id,
-      title: result.title,
-      confidence: result.confidence,
-      layer: parcel.layer,
-      properties: parcel.properties,
-      lngLat,
-      lpi: parcel.lpi,
-      parcelKey: parcel.parcelKey,
-      erf: parcel.erf,
-      portion: parcel.portion,
-      town: parcel.town,
-      municipality: parcel.municipality,
-      province: parcel.province,
-      bounds: geometryBounds(parcel.geometry),
-    });
-  }, []);
+  const handleOfficialSearchHighlight = useCallback(
+    (result: PropertySearchResult) => {
+      const parcel = result.parcel;
+      if (!parcel) return;
+      const lngLat = selectionPointForParcel(parcel);
+      if (!lngLat) return;
+      resetPick();
+      setSelectedId(null);
+      setSelectedOfficial(null);
+      setRequestedOfficialParcel(null);
+      setOfficialReopenStatus("idle");
+      setAddressSearchTarget(null);
+      setSearchHighlightStatus("searching");
+      setSearchHighlight({
+        id: parcel.id,
+        title: result.title,
+        confidence: result.confidence,
+        layer: parcel.layer,
+        properties: parcel.properties,
+        lngLat,
+        lpi: parcel.lpi,
+        parcelKey: parcel.parcelKey,
+        erf: parcel.erf,
+        portion: parcel.portion,
+        town: parcel.town,
+        municipality: parcel.municipality,
+        province: parcel.province,
+        bounds: geometryBounds(parcel.geometry),
+      });
+    },
+    [resetPick],
+  );
 
   const handleLogoHomeClick = useCallback(() => {
+    resetPick();
+    setEntry(null);
+    setDesktopSearchOpen(false);
     setSelectedId(null);
     setSelectedOfficial(null);
     setRequestedOfficialParcel(null);
@@ -363,108 +426,241 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
     setSearchHighlightStatus("idle");
     setAddressSearchTarget(null);
     clearSavedReopenUrl();
-  }, [clearSavedReopenUrl]);
+  }, [clearSavedReopenUrl, resetPick]);
+
+  const handleSearchOpen = useCallback((open: boolean) => {
+    if (open) {
+      setPick(null);
+      setLocateRequestId(0);
+      setLocateMessage(null);
+    }
+    setDesktopSearchOpen(open);
+  }, []);
 
   const headerSubtitle = (
     <span className="inline-flex items-center gap-2 tracking-tight">
-      <span className="font-semibold text-white">Every erf. All the facts.</span>
-      <span className="text-white/55">Research any South African erf.</span>
+      <span className="font-semibold text-white">Find a plot. Check its erf number.</span>
+      <span className="text-white/55">Coverage varies by area.</span>
     </span>
   );
-  const showHomeMapStatusCard = false;
 
+  useEffect(() => {
+    if (selectedOfficial) stage("property_open");
+  }, [selectedOfficial]);
+  const showIntro =
+    !hasMap &&
+    !userId &&
+    !entry &&
+    !selected &&
+    !selectedOfficial &&
+    !requestedOfficialParcel &&
+    !debugReopenEnabled &&
+    !demoMode &&
+    !showTestGeometry;
+  const mobileSearchOpen = desktopSearchOpen;
+  if (showIntro) return <BuyerHome start={setEntry} />;
+  const browsing = !selected && !selectedOfficial && !showOfficialReopenCard;
+  const picked = browsing && !demoMode && pick?.kind === "plot" && layers.csgParcels ? pick : null;
+  const csg = officialStatus.csg;
+  const plotNotice =
+    csg.state === "failed"
+      ? "Plot outlines unavailable."
+      : csg.state === "empty"
+        ? csg.message?.startsWith("Zoom")
+          ? "Zoom in for plot outlines."
+          : "No plot outlines here. Try searching by erf."
+        : csg.state === "off"
+          ? "Turn on CSG parcels in Layers to pick a plot."
+          : csg.state === "test"
+            ? "Test geometry only."
+            : pick?.kind === "unclear"
+              ? "Unclear boundary. Tap well inside one plot or search by erf."
+              : pick?.kind === "outside"
+                ? "No plot selected. Tap inside an outline."
+                : csg.state === "imported"
+                  ? "Imported outlines. Check against current records."
+                  : null;
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-background max-md:[&_.mapboxgl-ctrl-bottom-right]:bottom-24! max-md:[&_.mapboxgl-ctrl-bottom-left]:bottom-24!">
+    <div
+      className={cn(
+        "relative h-dvh w-full overflow-hidden bg-background",
+        picked
+          ? "max-md:[&_.mapboxgl-ctrl-bottom-right]:bottom-[min(45dvh,14rem)]! max-md:[&_.mapboxgl-ctrl-bottom-left]:bottom-[min(45dvh,14rem)]!"
+          : "max-md:[&_.mapboxgl-ctrl-bottom-right]:bottom-32! max-md:[&_.mapboxgl-ctrl-bottom-left]:bottom-32!",
+      )}
+    >
       <WorkspaceCloudSync
         userId={userId}
         parcelId={selectedOfficial ? buildSelectedOfficialParcelId(selectedOfficial) : selectedId}
       />
       <h1 className="sr-only">{BRAND.site} - Map-based property intelligence for South Africa</h1>
-      <MapCanvas
-        selectedId={selectedId}
-        onSelect={handleMapSelect}
-        filterFn={filterFn}
-        layers={layers}
-        mapStyle={mapStyle}
-        showTestGeometry={showTestGeometry}
-        onSelectOfficial={handleOfficialSelect}
-        onOfficialStatus={setOfficialStatus}
-        officialReopenTarget={officialReopenTarget}
-        officialReopenRequest={requestedOfficialParcel}
-        onOfficialReopenStatus={setOfficialReopenStatus}
-        onDebugStatus={debugReopenEnabled ? setMapDebugStatus : undefined}
-        locateRequestId={locateRequestId}
-        onLocateResult={setLocateMessage}
-        onOfficialFeaturesChange={setOfficialFeatures}
-        addressSearchTarget={addressSearchTarget}
-        searchHighlightOfficialParcel={searchHighlight}
-        onSearchHighlightStatus={setSearchHighlightStatus}
-      />
+      <Suspense
+        fallback={
+          <p
+            role="status"
+            className="absolute inset-0 grid place-items-center bg-[#eff5f1] text-sm font-semibold text-[#112d40]"
+          >
+            Preparing the map…
+          </p>
+        }
+      >
+        <MapCanvas
+          selectedId={selectedId}
+          onSelect={handleMapSelect}
+          filterFn={filterFn}
+          layers={layers}
+          mapStyle={mapStyle}
+          showTestGeometry={showTestGeometry}
+          onSelectOfficial={handleOfficialSelect}
+          onFrameStreet={resetPick}
+          onPlotScaleChange={setCloseView}
+          onPickPlot={browsing && !demoMode && !desktopSearchOpen ? pickPlot : undefined}
+          pickedGeometry={picked?.parcel.geometry}
+          reloadParcels={reloadParcels}
+          onOfficialStatus={setOfficialStatus}
+          officialReopenTarget={officialReopenTarget}
+          officialReopenRequest={requestedOfficialParcel}
+          onOfficialReopenStatus={setOfficialReopenStatus}
+          onDebugStatus={debugReopenEnabled ? setMapDebugStatus : undefined}
+          locateRequestId={locateRequestId}
+          onLocateResult={setLocateMessage}
+          onOfficialFeaturesChange={setOfficialFeatures}
+          addressSearchTarget={addressSearchTarget}
+          searchHighlightOfficialParcel={searchHighlight}
+          onSearchHighlightStatus={setSearchHighlightStatus}
+        />
+      </Suspense>
       <TopNav
         signInHref={`/auth?redirect=${encodeURIComponent(
           buildSavedParcelMapHref(
-            selectedOfficial ? buildSelectedOfficialParcelId(selectedOfficial) : selectedId,
+            selectedOfficial
+              ? buildSelectedOfficialParcelId(selectedOfficial)
+              : (picked?.parcel.id ?? selectedId),
             selectedOfficial
               ? { lng: selectedOfficial.lngLat[0], lat: selectedOfficial.lngLat[1], zoom: 18 }
-              : {},
+              : picked
+                ? { ...picked.parcel.centroid, zoom: 18 }
+                : {},
           ),
         )}`}
         onLogoClick={handleLogoHomeClick}
         center={
           <SearchBar
+            initial={entry && entry !== "map" ? entry : undefined}
             officialParcels={officialParcelIndex}
             onOpenOfficialWorkbench={handleOfficialSearchPick}
             onHighlightOfficialFromSearch={handleOfficialSearchHighlight}
-            onLocateAddress={setAddressSearchTarget}
-            onOpenChange={setDesktopSearchOpen}
-          />
-        }
-        mobileCenter={
-          <SearchBar
-            officialParcels={officialParcelIndex}
-            onOpenOfficialWorkbench={handleOfficialSearchPick}
-            onHighlightOfficialFromSearch={handleOfficialSearchHighlight}
-            onLocateAddress={setAddressSearchTarget}
-            onOpenChange={setMobileSearchOpen}
+            onLocateAddress={(pin) => {
+              handleOfficialSelect(null);
+              setSelectedId(null);
+              clearSavedReopenState();
+              setSearchHighlight(null);
+              setSearchHighlightStatus("idle");
+              setAddressSearchTarget(pin);
+            }}
+            onOpenChange={handleSearchOpen}
           />
         }
         subtitle={headerSubtitle}
       />
 
-      {!selected && !selectedOfficial && !showOfficialReopenCard && !searchHighlight && (
+      {picked && !desktopSearchOpen && (
+        <div className="absolute bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] left-1/2 z-20 max-h-[44dvh] w-[min(94vw,29rem)] -translate-x-1/2 overflow-auto rounded-2xl shadow-panel md:bottom-6 md:max-h-[55dvh] [@media(max-height:500px)]:left-3 [@media(max-height:500px)]:w-[min(32vw,18rem)] [@media(max-height:500px)]:translate-x-0 [@media(max-height:500px)]:max-h-[calc(100dvh-7.5rem)]">
+          <PlotCard
+            parcel={picked.parcel}
+            saveAction={
+              <MapPlotSave key={picked.parcel.id} owner={userId} parcel={picked.parcel} />
+            }
+            onClose={() => setPick(null)}
+            onContinue={() => {
+              handleOfficialSelect({
+                source: "Chief Surveyor-General",
+                layer: "csg-parcels",
+                properties: picked.parcel.properties,
+                geometry: picked.parcel.geometry,
+                lngLat: picked.point,
+              });
+            }}
+          />
+        </div>
+      )}
+      {browsing && !picked && !searchHighlight && (
         <div
           className={cn(
-            "pointer-events-auto absolute bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] left-1/2 z-20 w-[min(94vw,40rem)] -translate-x-1/2 rounded-2xl border border-white/20 bg-card/95 p-3 shadow-panel backdrop-blur md:bottom-8 md:rounded-3xl md:p-4 md:[@media(max-height:500px)]:bottom-3 md:[@media(max-height:500px)]:p-3",
+            "pointer-events-auto absolute bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] left-1/2 z-20 w-[min(94vw,32rem)] -translate-x-1/2 rounded-2xl border border-white/40 bg-white/95 p-2.5 shadow-panel backdrop-blur md:bottom-7 md:w-[min(94vw,40rem)] md:rounded-3xl md:p-4 md:[@media(max-height:500px)]:bottom-3",
             mobileSearchOpen && "max-md:hidden",
             desktopSearchOpen && "md:[@media(max-height:500px)]:hidden",
           )}
         >
-          <div className="hidden text-center md:[@media(min-height:501px)]:block">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Choose how you want to investigate
-            </div>
-            <div className="mt-1 text-base font-semibold text-foreground">
-              Do it yourself, or let Easy Erf do the investigation for you.
-            </div>
+          <div className="mb-2 flex items-center justify-between gap-2 px-1">
+            <p
+              role="status"
+              className="text-[13px] font-bold leading-tight tracking-tight text-[#112a3b] sm:text-base"
+            >
+              {addressSearchTarget
+                ? "Location pin only. Tap an outline."
+                : !layers.csgParcels
+                  ? "Search by erf number or address"
+                  : closeView
+                    ? "Tap a plot to see its erf number"
+                    : "Tap an area to zoom in"}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                stage("preview");
+                sample.current?.showModal();
+              }}
+              className="shrink-0 text-xs font-semibold text-[#116456] underline underline-offset-4 sm:text-sm"
+            >
+              See example
+            </button>
           </div>
-          <div className="grid grid-cols-2 gap-2 md:[@media(min-height:501px)]:mt-4">
+          <div
+            className="grid grid-cols-2 gap-2"
+            title="Do it yourself, or let Easy Erf do the investigation for you."
+          >
             <button
               type="button"
               onClick={() => window.dispatchEvent(new Event("easy-erf:start-self-review"))}
-              className="inline-flex min-h-11 items-center justify-center rounded-full border border-border bg-background px-2 py-2.5 text-xs font-semibold text-foreground shadow-soft hover:bg-muted sm:px-5 sm:text-sm"
+              className="inline-flex min-h-11 items-center justify-center rounded-full border border-slate-200 bg-slate-100 px-2 py-2.5 text-xs font-semibold text-[#0d1b2a] hover:bg-slate-200 sm:px-5 sm:text-sm"
             >
               Investigate it myself
             </button>
             <Link
               to="/pricing"
-              className="inline-flex min-h-11 items-center justify-center rounded-full bg-accent px-2 py-2.5 text-xs font-semibold text-accent-foreground shadow-soft hover:bg-accent/90 sm:px-5 sm:text-sm"
+              className="inline-flex min-h-11 items-center justify-center rounded-full bg-[#ff7418] px-2 py-2.5 text-xs font-bold text-[#0d1b2a] hover:bg-[#ff893c] sm:px-5 sm:text-sm"
             >
               Do it for me · R999
             </Link>
           </div>
         </div>
       )}
-
+      <dialog
+        ref={sample}
+        className="m-auto max-h-[90dvh] w-[min(94vw,43rem)] overscroll-contain rounded-3xl bg-[#f3f6f3] text-[#0d2335] backdrop:bg-[#081d2a]/70"
+        aria-label="Example property check"
+      >
+        <div className="sticky top-0 z-10 flex items-center justify-between bg-white px-4 py-2 shadow-sm">
+          <strong>Before you make an offer</strong>
+          <button
+            className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold"
+            onClick={() => sample.current?.close()}
+          >
+            Back to map <X size={18} />
+          </button>
+        </div>
+        <div className="space-y-4 p-4">
+          <StandExample />
+          <SampleReport />
+          <Link
+            to="/pricing"
+            className="block rounded-xl bg-[#0d2335] p-3 text-center font-semibold text-white"
+          >
+            What the R999 review covers
+          </Link>
+        </div>
+      </dialog>
       {debugReopenEnabled && (
         <DebugReopenPanel
           searchParams={debugSearchParams}
@@ -473,104 +669,102 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
         />
       )}
 
-      {searchHighlight && !selectedOfficial && (
-        <div className="pointer-events-auto absolute left-1/2 top-[13.5rem] z-20 w-[min(92vw,24rem)] -translate-x-1/2 rounded-2xl border border-[#FF6A00]/25 bg-white/95 p-4 text-center shadow-panel backdrop-blur md:top-[6rem]">
-          <p className="text-sm font-bold text-[#0D1B2A]">
+      {searchHighlight && browsing && !desktopSearchOpen && (
+        <div className="absolute bottom-6 left-1/2 z-20 flex w-[min(92vw,26rem)] -translate-x-1/2 items-center justify-between rounded-2xl bg-white p-3 text-sm shadow-panel">
+          <p role="status">
             {searchHighlightStatus === "highlighted"
-              ? `${searchHighlight.title} highlighted.`
-              : searchHighlightStatus === "fallback"
-                ? "Official parcel found."
-                : `Finding ${searchHighlight.title} on the map.`}
-          </p>
-          <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/64">
-            {searchHighlightStatus === "highlighted"
-              ? "Click the highlighted erf to open the Workbench."
+              ? searchHighlight.title + " highlighted. Tap inside the outline to check it."
               : searchHighlightStatus === "fallback"
                 ? searchHighlight.confidence === "exact_official_match"
-                  ? "Boundary highlight unavailable until the layer loads. This is still an exact official match; open the Workbench from the search result or click the matching official parcel outline when visible."
-                  : "Boundary highlight unavailable until the layer loads. Click the matching official parcel outline to open the Workbench."
-                : "Easy Erf is matching the result to the rendered official parcel outline. If the boundary is still loading, the map will keep a marker at the official parcel context."}
+                  ? "Outline unavailable. Exact match in the search results."
+                  : "Outline unavailable. Check the identity in the search results."
+                : "Finding " + searchHighlight.title + " on the map…"}
           </p>
           <button
-            type="button"
+            className="grid size-11 shrink-0 place-items-center"
+            aria-label="Clear highlight"
             onClick={() => {
               setSearchHighlight(null);
               setSearchHighlightStatus("idle");
             }}
-            className="mt-3 rounded-full border border-[#0D1B2A]/10 px-3 py-1.5 text-xs font-bold text-[#0D1B2A] hover:bg-[#fbf8f1]"
           >
-            Dismiss
+            <X size={18} />
           </button>
         </div>
       )}
-
-      <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+8.75rem)] z-20 flex flex-col items-center gap-2 px-3 sm:top-[calc(env(safe-area-inset-top)+10.5rem)] md:top-[6.25rem] md:px-4">
-        <div className="pointer-events-auto flex w-full max-w-[18rem] items-center justify-center gap-2 overflow-visible sm:w-auto sm:max-w-none">
-          <button
-            type="button"
-            onClick={() => {
-              setLocateMessage(null);
-              setLocateRequestId((value) => value + 1);
-            }}
-            className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-full border border-white/10 bg-[#0D1B2A]/75 px-4 py-2 text-[12px] font-semibold text-white shadow-[0_10px_30px_-14px_rgba(0,0,0,0.7)] backdrop-blur-xl transition hover:bg-[#0D1B2A]/90"
-          >
-            <LocateFixed className="h-3.5 w-3.5 text-[#FF6A00]" />
-            Locate me
-          </button>
-          <LayerSwitcher
-            layers={layers}
-            onLayersChange={setLayers}
-            style={mapStyle}
-            onStyleChange={setMapStyle}
-            officialStatus={officialStatus}
-          />
-        </div>
-
-        {!demoMode && (
-          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/10 bg-[#0D1B2A]/70 px-3 py-1.5 shadow-[0_10px_30px_-16px_rgba(0,0,0,0.65)] backdrop-blur-xl">
-            <OfficialPill label="CSG" status={officialStatus.csg} />
-            <OfficialPill label="Kouga" status={officialStatus.kouga} />
+      {hasMap && browsing && !desktopSearchOpen && (
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+8.75rem)] z-20 flex flex-col items-center gap-2 px-3 sm:top-[calc(env(safe-area-inset-top)+10.5rem)] md:top-[6.25rem] md:px-4">
+          <div className="pointer-events-auto flex w-full max-w-[18rem] items-center justify-center gap-2 overflow-visible sm:w-auto sm:max-w-none">
+            <button
+              type="button"
+              onClick={() => {
+                setPick(null);
+                setSearchHighlight(null);
+                setSearchHighlightStatus("idle");
+                setLocateMessage(null);
+                setAddressSearchTarget(null);
+                setLocateRequestId((value) => value + 1);
+              }}
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-full border border-white/20 bg-[#0D1B2A]/95 px-4 py-2 text-sm font-semibold text-white shadow-lg backdrop-blur-xl hover:bg-[#17475b]"
+            >
+              <LocateFixed className="h-4 w-4 text-[#ff873e]" />
+              Locate me
+            </button>
+            <LayerSwitcher
+              layers={layers}
+              onLayersChange={(next) => {
+                resetPick();
+                setLayers(next);
+              }}
+              style={mapStyle}
+              onStyleChange={(next) => {
+                resetPick();
+                setMapStyle(next);
+              }}
+              officialStatus={officialStatus}
+            />
           </div>
-        )}
-        {locateMessage && (
-          <div className="pointer-events-auto max-w-xl rounded-2xl border border-white/10 bg-[#0D1B2A]/85 px-3 py-2 text-center text-xs font-medium text-white/80 shadow-[0_14px_34px_-24px_rgba(0,0,0,0.7)] backdrop-blur-xl">
-            {locateMessage}
-          </div>
-        )}
-      </div>
-
-      {!demoMode &&
-        officialStatus.csg.state !== "loading" &&
-        officialStatus.kouga.state !== "loading" &&
-        officialStatus.csg.count === 0 && (
-          <div className="pointer-events-auto absolute left-1/2 top-[13.5rem] z-20 w-[min(92vw,42rem)] [@media(max-height:500px)]:top-[9.5rem] [@media(max-height:500px)]:max-h-[calc(100dvh-16rem)] [@media(max-height:500px)]:overflow-y-auto -translate-x-1/2 rounded-2xl border border-border bg-card/95 p-4 text-center shadow-panel backdrop-blur">
-            <p className="text-sm font-semibold text-foreground">
-              Official parcel data is temporarily unavailable. Try again or open source maps.
-            </p>
-            <div className="mt-3 flex flex-wrap justify-center gap-2">
-              <button
-                className="rounded-full bg-foreground px-3 py-2 text-[11px] font-semibold text-background hover:opacity-90"
-                onClick={() => window.location.reload()}
-              >
-                Retry official data
-              </button>
-              <a
-                className="rounded-full bg-card px-3 py-2 text-[11px] font-semibold text-foreground ring-1 ring-border hover:bg-muted"
-                href="https://experience.arcgis.com/experience/e498b2a5005a4d278eb7f32984676140/page/Main-Map"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open Kouga Public Map
-              </a>
-              <a
-                className="rounded-full bg-card px-3 py-2 text-[11px] font-semibold text-foreground ring-1 ring-border hover:bg-muted"
-                href="/admin/public-data-debug"
-              >
-                Open Public Data Debug
-              </a>
+          {!demoMode && !picked && (
+            <div
+              role="status"
+              className="max-w-md space-y-1 rounded-2xl bg-[#0D1B2A]/85 px-3 py-1.5 text-center text-xs leading-snug font-medium text-white shadow-lg backdrop-blur-sm [@media(max-height:500px)]:absolute [@media(max-height:500px)]:right-3 [@media(max-height:500px)]:max-w-[28vw]"
+            >
+              {locateMessage && <p>{locateMessage}</p>}
+              {plotNotice && (
+                <div className="pointer-events-auto flex items-center justify-center gap-2">
+                  <span>{plotNotice}</span>
+                  {csg.state === "failed" && (
+                    <button
+                      onClick={() => {
+                        setPick(null);
+                        setReloadParcels((n) => n + 1);
+                      }}
+                      className="min-h-7 font-bold text-[#ffb583] underline"
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )}
+              {!plotNotice && !locateMessage && !searchHighlight && (
+                <>
+                  {csg.state === "loaded" && (
+                    <p className="hidden gap-3 text-[11px] font-semibold md:flex [@media(max-height:500px)]:hidden">
+                      <span className="text-emerald-300">CSG parcels loaded: {csg.count}</span>
+                      {officialStatus.kouga.state === "loaded" ? (
+                        <span>Kouga zoning areas loaded: {officialStatus.kouga.count}</span>
+                      ) : ["empty", "failed"].includes(officialStatus.kouga.state) ? (
+                        <span>Kouga zoning unavailable for this view</span>
+                      ) : null}
+                    </p>
+                  )}
+                  <p>Park first or ask a passenger.</p>
+                </>
+              )}
             </div>
-          </div>
-        )}
+          )}
+        </div>
+      )}
 
       {showOfficialReopenCard && (
         <div className="pointer-events-auto absolute right-4 top-[13.5rem] z-20 w-[min(92vw,26rem)] rounded-xl border border-border bg-card/95 p-4 shadow-panel backdrop-blur">
@@ -592,8 +786,8 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
           <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
             {officialReopenStatus === "not-found"
               ? officialReopenTarget
-                ? "The map is centered near the saved parcel area. Click the official parcel outline to open the live public-data dossier."
-                : "Click the official parcel outline to open the live public-data dossier."
+                ? "The map is near the saved plot. Dismiss this card and check the outline."
+                : "Dismiss this card and search for the saved erf and township."
               : "We are matching the saved parcel to the official map outline."}
           </p>
           <div className="mt-3 space-y-1 rounded-xl bg-muted/60 p-3 text-[11px]">
@@ -622,41 +816,25 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
         </div>
       )}
 
-      {showHomeMapStatusCard && (
-        <div className="pointer-events-none absolute bottom-16 left-4 z-20 hidden max-w-md md:block">
-          <div className="rounded-2xl border border-white/10 bg-[#06152A]/85 px-4 py-3 text-[11px] font-medium text-white/75 shadow-[0_18px_50px_-20px_rgba(0,0,0,0.85),0_0_0_1px_rgba(255,106,0,0.05),0_0_40px_-10px_rgba(255,106,0,0.25)] backdrop-blur-xl">
-            {demoMode ? (
-              <>
-                <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#FF8A33]">
-                  Demo Data
-                </div>
-                <div className="text-white/80">
-                  Pilot region · St Francis Bay. Mock property information shown for demonstration.
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#FF8A33]">
-                  Official Public Data
-                </div>
-                <div className="text-white/80">
-                  Chief Surveyor-General cadastral · Kouga Municipality zoning. Pilot — St Francis
-                  Bay.
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {selectedOfficial ? (
-        <OfficialParcelPanel
-          selection={selectedOfficial}
-          onClose={() => handleOfficialSelect(null)}
-        />
-      ) : (
-        <PropertyPanel property={selected} onClose={() => setSelectedId(null)} />
-      )}
+      <Suspense
+        fallback={
+          <p
+            role="status"
+            className="absolute inset-0 z-[80] grid place-items-center bg-white text-sm"
+          >
+            Opening property details…
+          </p>
+        }
+      >
+        {selectedOfficial ? (
+          <OfficialParcelPanel
+            selection={selectedOfficial}
+            onClose={() => handleOfficialSelect(null)}
+          />
+        ) : (
+          selected && <PropertyPanel property={selected} onClose={() => setSelectedId(null)} />
+        )}
+      </Suspense>
       <Toaster position="top-center" />
     </div>
   );
@@ -709,61 +887,5 @@ function DebugReopenPanel({
       <div className="mt-3 font-bold text-red-200">Saved reopen status:</div>
       <div className="mt-1 text-lg font-black text-lime-300">{reopenStatus}</div>
     </div>
-  );
-}
-
-function OfficialPill({
-  label,
-  status,
-}: {
-  label: string;
-  status: OfficialLayerStatus["csg"] | OfficialLayerStatus["kouga"];
-}) {
-  if (status.state === "off") return null;
-  const map: Record<string, { tone: string; text: string }> = {
-    loading: {
-      tone: "bg-white/5 text-white/70",
-      text: `${label} loading…`,
-    },
-    loaded: {
-      tone: "bg-emerald-500/15 text-emerald-300",
-      text:
-        label === "CSG"
-          ? `CSG parcels loaded: ${status.count}`
-          : `Kouga zoning loaded: ${status.count}`,
-    },
-    imported: {
-      tone: "bg-sky-500/15 text-sky-300",
-      text:
-        label === "CSG"
-          ? `CSG parcels loaded (imported): ${status.count}`
-          : `Kouga zoning loaded (imported): ${status.count}`,
-    },
-    test: {
-      tone: "bg-[#FF6A00]/20 text-[#FF8A33]",
-      text: "TEST GEOMETRY ONLY — not official data",
-    },
-    empty: {
-      tone: "bg-white/5 text-white/70",
-      text:
-        label === "CSG" ? "No CSG parcels in this view" : "Kouga zoning unavailable for this view",
-    },
-    failed: {
-      tone: "bg-white/5 text-white/70",
-      text: label === "CSG" ? "CSG unavailable" : "Kouga zoning unavailable",
-    },
-  };
-  const v = map[status.state] ?? map.empty;
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold",
-        v.tone,
-      )}
-      title={status.message ?? undefined}
-    >
-      <span className="h-1.5 w-1.5 rounded-full bg-current" />
-      {v.text}
-    </span>
   );
 }

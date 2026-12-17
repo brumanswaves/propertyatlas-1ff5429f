@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import mapboxgl from "mapbox-gl";
-import "mapbox-gl/dist/mapbox-gl.css";
+import type mapboxgl from "mapbox-gl";
 import { MapPin } from "lucide-react";
 
 const TOKEN = import.meta.env.VITE_MAPBOX_ACCESS_TOKEN as string | undefined;
@@ -25,8 +24,8 @@ function closeRing(ring: Coordinate[]) {
   return first[0] === last[0] && first[1] === last[1] ? ring : [...ring, first];
 }
 
-function boundsFor(ring: Coordinate[]) {
-  const bounds = new mapboxgl.LngLatBounds();
+function boundsFor(ring: Coordinate[], gl: typeof mapboxgl) {
+  const bounds = new gl.LngLatBounds();
   ring.forEach(([lng, lat]) => bounds.extend([lng, lat]));
   return bounds;
 }
@@ -48,10 +47,18 @@ export function ReportParcelSatelliteMap({
     () => (ring && ring.length >= 3 && ring.every(validCoordinate) ? closeRing(ring) : null),
     [ring],
   );
-  const usableCenter =
-    center && Number.isFinite(center.lng) && Number.isFinite(center.lat)
-      ? ([center.lng, center.lat] as Coordinate)
-      : (usableRing?.[0] ?? null);
+  const lng = center?.lng;
+  const lat = center?.lat;
+  const usableCenter = useMemo<Coordinate | null>(
+    () =>
+      typeof lng === "number" &&
+      typeof lat === "number" &&
+      Number.isFinite(lng) &&
+      Number.isFinite(lat)
+        ? [lng, lat]
+        : (usableRing?.[0] ?? null),
+    [lng, lat, usableRing],
+  );
 
   const visualKey = JSON.stringify([usableCenter, usableRing]);
 
@@ -73,60 +80,67 @@ export function ReportParcelSatelliteMap({
       settle();
     };
     const timer = window.setTimeout(fail, 8000);
-    mapboxgl.accessToken = TOKEN;
-    try {
-      map = new mapboxgl.Map({
-        container: containerRef.current,
-        style: "mapbox://styles/mapbox/satellite-streets-v12",
-        center: usableCenter,
-        zoom: usableRing ? 16.5 : 18,
-        attributionControl: true,
-        interactive: true,
-        // The delivered-report print helper snapshots this already-rendered map.
-        preserveDrawingBuffer: true,
-      });
-
-      const activeMap = map;
-      map.on("error", fail);
-      map.on("load", () => {
-        if (terminal) return;
-        const map = activeMap;
-        if (usableRing) {
-          map.addSource("report-parcel", {
-            type: "geojson",
-            data: {
-              type: "Feature",
-              properties: {},
-              geometry: { type: "Polygon", coordinates: [usableRing] },
-            },
-          });
-          map.addLayer({
-            id: "report-parcel-fill",
-            type: "fill",
-            source: "report-parcel",
-            paint: { "fill-color": "#FF6A00", "fill-opacity": 0.12 },
-          });
-          map.addLayer({
-            id: "report-parcel-outline",
-            type: "line",
-            source: "report-parcel",
-            paint: { "line-color": "#FF6A00", "line-width": 3 },
-          });
-          map.fitBounds(boundsFor(usableRing), { padding: 54, maxZoom: 19, duration: 0 });
-        } else {
-          new mapboxgl.Marker({ color: "#FF6A00" }).setLngLat(usableCenter).addTo(map);
-        }
-        map.once("idle", () => {
-          if (terminal) return;
-          terminal = true;
-          clearTimeout(timer);
-          settle();
+    // Register settlement before the import so a quick print still waits for the preview.
+    const token = TOKEN;
+    void Promise.all([import("mapbox-gl"), import("mapbox-gl/dist/mapbox-gl.css")])
+      .then(([{ default: mapboxgl }]) => {
+        if (terminal || !containerRef.current) return;
+        mapboxgl.accessToken = token;
+        map = new mapboxgl.Map({
+          container: containerRef.current,
+          style: "mapbox://styles/mapbox/satellite-streets-v12",
+          center: usableCenter,
+          zoom: usableRing ? 16.5 : 18,
+          attributionControl: true,
+          interactive: true,
+          // The delivered-report print helper snapshots this already-rendered map.
+          preserveDrawingBuffer: true,
         });
-        map.triggerRepaint();
-      });
-    } catch {
-      fail();
-    }
+
+        const activeMap = map;
+        map.on("error", fail);
+        map.on("load", () => {
+          if (terminal) return;
+          const map = activeMap;
+          if (usableRing) {
+            map.addSource("report-parcel", {
+              type: "geojson",
+              data: {
+                type: "Feature",
+                properties: {},
+                geometry: { type: "Polygon", coordinates: [usableRing] },
+              },
+            });
+            map.addLayer({
+              id: "report-parcel-fill",
+              type: "fill",
+              source: "report-parcel",
+              paint: { "fill-color": "#FF6A00", "fill-opacity": 0.12 },
+            });
+            map.addLayer({
+              id: "report-parcel-outline",
+              type: "line",
+              source: "report-parcel",
+              paint: { "line-color": "#FF6A00", "line-width": 3 },
+            });
+            map.fitBounds(boundsFor(usableRing, mapboxgl), {
+              padding: 54,
+              maxZoom: 19,
+              duration: 0,
+            });
+          } else {
+            new mapboxgl.Marker({ color: "#FF6A00" }).setLngLat(usableCenter).addTo(map);
+          }
+          map.once("idle", () => {
+            if (terminal) return;
+            terminal = true;
+            clearTimeout(timer);
+            settle();
+          });
+          map.triggerRepaint();
+        });
+      })
+      .catch(fail);
 
     return () => {
       terminal = true;
@@ -134,7 +148,7 @@ export function ReportParcelSatelliteMap({
       settle();
       map?.remove();
     };
-  }, [usableCenter?.[0], usableCenter?.[1], usableRing, onPreviewSettlement, visualKey]);
+  }, [usableCenter, usableRing, onPreviewSettlement, visualKey]);
 
   if (!TOKEN || !usableCenter || unavailable === visualKey) {
     return (

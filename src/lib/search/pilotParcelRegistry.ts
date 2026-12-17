@@ -60,11 +60,10 @@ function registryRecordToFeature(record: PilotParcelRegistryRecord): Feature {
     ...record.properties,
     PARCEL_NO: record.properties.PARCEL_NO ?? record.erf,
     TAG_VALUE: record.properties.TAG_VALUE ?? record.erf,
-    PORTION: record.properties.PORTION ?? record.portion ?? "0",
+    PORTION: record.properties.PORTION ?? record.portion,
     ID: record.properties.ID ?? record.lpi,
     PRCL_KEY: record.properties.PRCL_KEY ?? record.parcelKey,
     MIN_REGION: record.properties.MIN_REGION ?? record.township,
-    MAJ_REGION: record.properties.MAJ_REGION ?? record.municipality,
     MUNICIPALITY: record.properties.MUNICIPALITY ?? record.municipality,
     PROVINCE: record.properties.PROVINCE ?? record.province,
     TAG_X: record.properties.TAG_X ?? record.lng,
@@ -80,7 +79,6 @@ function registryRecordToFeature(record: PilotParcelRegistryRecord): Feature {
     properties,
     geometry: { type: "Point", coordinates: [record.lng, record.lat] },
   };
-
 }
 
 export function normalizePilotParcelRegistry(

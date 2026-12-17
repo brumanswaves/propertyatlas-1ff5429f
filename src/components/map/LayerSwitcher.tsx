@@ -81,7 +81,7 @@ export function LayerSwitcher({
     <div className="relative z-50 shrink-0">
       <button
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-10 items-center justify-center gap-2 rounded-full border border-white/10 bg-[#0D1B2A]/75 px-3.5 py-2 text-[12px] font-semibold text-white shadow-[0_10px_30px_-14px_rgba(0,0,0,0.7)] backdrop-blur-xl transition hover:bg-[#0D1B2A]/90"
+        className="flex min-h-11 items-center justify-center gap-2 rounded-full border border-white/10 bg-[#0D1B2A]/75 px-3.5 py-2 text-[12px] font-semibold text-white shadow-[0_10px_30px_-14px_rgba(0,0,0,0.7)] backdrop-blur-xl transition hover:bg-[#0D1B2A]/90"
       >
         <Layers className="h-3.5 w-3.5 text-[#FF6A00]" />
         Layers

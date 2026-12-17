@@ -1,5 +1,21 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { recordAutomaticWorkspaceEntry } from "@/lib/workbench/workspaceEntryHydration";
+import {
+  flagSizeCheck,
+  forgetComparisonWithPlot,
+  useSavedComparison,
+} from "@/lib/workbench/savedComparison";
+import { areaDisagreement, savedPlotArea } from "@/lib/workbench/compareSavedPlots";
+import { SAVED_PLOT_CHECK_SELECT, validateDashboardRows } from "@/lib/workbench/dashboardMetadata";
 import {
   AREA_UNAVAILABLE_LABEL,
   canonicalAreaM2,
@@ -100,9 +116,18 @@ import {
   workspaceProgressPatchForStartedTab,
 } from "@/lib/workbench/workbenchTabProgress";
 import { persistSavedProperty } from "@/lib/workbench/savedPropertyPersistence";
-import { patchSavedPropertyUserData, isSavedPropertyUserData } from "@/lib/workbench/savedPropertyUserData";
-import { buildSavedInvestigationUserDataPatch, flushSavedInvestigation } from "@/lib/workbench/savedInvestigationProjection";
-import { readPropertyJourneyLocation, writePropertyJourneyLocation } from "@/lib/workbench/propertyJourneyHistory";
+import {
+  patchSavedPropertyUserData,
+  isSavedPropertyUserData,
+} from "@/lib/workbench/savedPropertyUserData";
+import {
+  buildSavedInvestigationUserDataPatch,
+  flushSavedInvestigation,
+} from "@/lib/workbench/savedInvestigationProjection";
+import {
+  readPropertyJourneyLocation,
+  writePropertyJourneyLocation,
+} from "@/lib/workbench/propertyJourneyHistory";
 import { InvestigationSaveNotice } from "@/components/workbench/InvestigationSaveNotice";
 import { prepareCustomerInvestigation } from "@/lib/investigation/investigationClient";
 import {
@@ -155,10 +180,7 @@ function normalizeKouga(p: Record<string, unknown>) {
   };
 }
 
-function firstStringProperty(
-  properties: Record<string, unknown>,
-  keys: string[],
-): string | null {
+function firstStringProperty(properties: Record<string, unknown>, keys: string[]): string | null {
   for (const key of keys) {
     const value = properties[key];
     if (typeof value === "string" && value.trim()) return value.trim();
@@ -884,11 +906,9 @@ function OfficialIdentityChecklist({
     /^(geometry area|shape area|parcel area|erf size|area)$/i.test(field.label),
   )?.value;
   const hasParcelArea = parcelArea !== undefined && parcelArea !== null && parcelArea !== "";
-  const boundaryStatus = parcel.layer
-    ? "Boundary shown on map from selected public parcel layer"
-    : parcel.coordinates
-      ? "Selected point only"
-      : "Not available yet";
+  const boundaryStatus = parcel.coordinates
+    ? "Map location available. Check the legal boundary against the survey diagram."
+    : "Boundary unconfirmed";
   const sourceQuality = isCsg
     ? parcel.lpi || parcel.parcelKey
       ? "Official CSG parcel feature"
@@ -1577,10 +1597,11 @@ type Geo = {
 };
 
 async function reverseGeocode(lng: number, lat: number): Promise<Geo | null> {
-  if (!MAPBOX_TOKEN) return null;
+  // Optional street hints are separate from the paid map and forward locator.
+  if (!MAPBOX_TOKEN || import.meta.env.VITE_ENABLE_REVERSE_STREET_HINTS !== "true") return null;
   try {
     const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${MAPBOX_TOKEN}&types=address,neighborhood,locality,place&limit=1`;
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: "no-store", credentials: "omit", redirect: "error" });
     if (!res.ok) return null;
     const json = await res.json();
     const feat = json.features?.[0];
@@ -1682,7 +1703,7 @@ function resolveOfficialParcelLocation(opts: {
 
   // 3. Mapbox returned only a road name — never promote to title
   const road = geo?.nearestRoad ?? geo?.streetName;
-  const regionSubtitle = [minorRegion, csgRegionLabel, municipalityLabel, province ?? "Eastern Cape"]
+  const regionSubtitle = [minorRegion, csgRegionLabel, municipalityLabel, province]
     .filter(Boolean)
     .join(" · ");
   if (road) {
@@ -1697,7 +1718,7 @@ function resolveOfficialParcelLocation(opts: {
         minorRegion,
         majorRegion,
         municipality,
-        province ?? "Eastern Cape",
+        province,
         road,
         "South Africa",
       ]
@@ -1712,14 +1733,7 @@ function resolveOfficialParcelLocation(opts: {
     displaySubtitle: regionSubtitle,
     addressConfidence: "Erf Only",
     addressSource: "Erf Only",
-    researchQuery: [
-      erfLabel,
-      minorRegion,
-      majorRegion,
-      municipality,
-      province ?? "Eastern Cape",
-      "South Africa",
-    ]
+    researchQuery: [erfLabel, minorRegion, majorRegion, municipality, province, "South Africa"]
       .filter(Boolean)
       .join(" "),
   };
@@ -1750,7 +1764,13 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
   );
   const [tab, setTab] = useState<Tab>(() => readInitialTab());
   const [geo, setGeo] = useState<Geo | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [bookmark, setBookmark] = useState<{
+    owner: string;
+    id: string;
+    createdAt?: string | null;
+    area?: number | null;
+  } | null>(null);
+  const bookmarkRead = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dossierContentRef = useRef<HTMLDivElement | null>(null);
 
@@ -1766,6 +1786,18 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
     "LOCAL_MUNIC",
   ]);
   const parcelId = buildSelectedOfficialParcelId(selection);
+  const saved = bookmark?.owner === userId && bookmark?.id === parcelId;
+  const comparison = useSavedComparison(userId);
+  const inComparison =
+    saved &&
+    bookmark?.createdAt &&
+    comparison?.entries.find(
+      (item) => item.id === parcelId && item.createdAt === bookmark.createdAt,
+    );
+  function setSaved(value: boolean) {
+    bookmarkRead.current++;
+    setBookmark(value && userId ? { owner: userId, id: parcelId } : null);
+  }
   const {
     loading: marketAddressLoading,
     evidence: savedMarketEvidence,
@@ -1826,8 +1858,9 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
       now,
     });
     const nextWorkspace = entry.persistencePatch
-      ? recordAutomaticWorkspaceEntry(window.localStorage, parcelId, userId,
-          () => updateErfWorkspaceState(parcelId, entry.persistencePatch!, undefined, userId))
+      ? recordAutomaticWorkspaceEntry(window.localStorage, parcelId, userId, () =>
+          updateErfWorkspaceState(parcelId, entry.persistencePatch!, undefined, userId),
+        )
       : entry.displayWorkspace;
     setWorkspaceState(nextWorkspace);
     setIdentityStatus(workspaceStatusToIdentity(nextWorkspace.identityStatus));
@@ -1837,18 +1870,32 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
   useEffect(() => {
     const restoreNavigation = (event?: PopStateEvent) => {
       const location = readPropertyJourneyLocation(userId);
-      if (!location || location.parcelId !== parcelId || !Object.hasOwn(WORKBENCH_SECTIONS, location.tab)) return;
+      if (
+        !location ||
+        location.parcelId !== parcelId ||
+        !Object.hasOwn(WORKBENCH_SECTIONS, location.tab)
+      )
+        return;
       setTab(location.tab as Tab);
-      setWorkspaceState((current) => ({ ...current, investigation: {
-        ...current.investigation,
-        // Initial null entries retain hydration; a replayed auto-step resolves from current evidence.
-        currentStepId: location.stepId ?? (event && location.tab === "investigation" ? null : current.investigation.currentStepId),
-        intentionallyVisitedStepIds: location.stepId
-          ? Array.from(new Set([...current.investigation.intentionallyVisitedStepIds, location.stepId]))
-          : current.investigation.intentionallyVisitedStepIds,
-        expertWorkspaceOpen: location.tab !== "overview" && location.tab !== "investigation",
-        guidedReturnStepId: location.guidedReturnStepId ?? null,
-      } }));
+      setWorkspaceState((current) => ({
+        ...current,
+        investigation: {
+          ...current.investigation,
+          // Initial null entries retain hydration; a replayed auto-step resolves from current evidence.
+          currentStepId:
+            location.stepId ??
+            (event && location.tab === "investigation"
+              ? null
+              : current.investigation.currentStepId),
+          intentionallyVisitedStepIds: location.stepId
+            ? Array.from(
+                new Set([...current.investigation.intentionallyVisitedStepIds, location.stepId]),
+              )
+            : current.investigation.intentionallyVisitedStepIds,
+          expertWorkspaceOpen: location.tab !== "overview" && location.tab !== "investigation",
+          guidedReturnStepId: location.guidedReturnStepId ?? null,
+        },
+      }));
     };
     restoreNavigation();
     window.addEventListener("popstate", restoreNavigation);
@@ -1885,17 +1932,34 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
 
   useEffect(() => {
     const userId = user?.id ?? null;
-    if (!userId) {
-      setSaved(false);
-      return;
-    }
+    const read = ++bookmarkRead.current;
+    setBookmark(null);
+    if (!userId) return;
+    const controller = new AbortController();
     supabase
       .from("saved_properties")
-      .select("id")
+      .select(SAVED_PLOT_CHECK_SELECT)
       .eq("user_id", userId)
       .eq("parcel_id", parcelId)
+      .abortSignal(controller.signal)
       .maybeSingle()
-      .then(({ data }) => setSaved(!!data));
+      .then(({ data, error }) => {
+        if (controller.signal.aborted || bookmarkRead.current !== read) return;
+        if (!data || error) return;
+        try {
+          const [row] = validateDashboardRows([data], userId);
+          if (row.parcel_id === parcelId)
+            setBookmark({
+              owner: userId,
+              id: parcelId,
+              createdAt: row.created_at,
+              area: savedPlotArea(row).area,
+            });
+        } catch {
+          toast.error("Could not verify the saved plot. Check My Properties.");
+        }
+      });
+    return () => controller.abort();
   }, [user?.id, parcelId]);
 
   const resolved = useMemo(
@@ -1906,7 +1970,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
         minorRegion: csg?.minorRegion,
         majorRegion: csg?.majorRegion,
         municipality: selectedMunicipality ?? undefined,
-        province: csg?.province ?? "Eastern Cape",
+        province: csg?.province,
         latitude: csg?.latitude ?? lat,
         longitude: csg?.longitude ?? lng,
         geo,
@@ -1952,7 +2016,12 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
         canonicalUserAddress?.town,
         csg?.minorRegion,
       ]),
-    [canonicalUserAddress?.suburb, canonicalUserAddress?.town, csg?.minorRegion, selectedMunicipality],
+    [
+      canonicalUserAddress?.suburb,
+      canonicalUserAddress?.town,
+      csg?.minorRegion,
+      selectedMunicipality,
+    ],
   );
   const normalizedParcel: NormalizedOfficialParcel = useMemo(() => {
     const coords = { lng: csg?.longitude ?? lng, lat: csg?.latitude ?? lat };
@@ -2001,7 +2070,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
       parcelKey: csg?.parcelKey ?? null,
       objectId: objectId as string | number | null | undefined,
       municipality: canonicalPlanningRegistry?.municipality ?? selectedMunicipality,
-      province: csg?.province ?? canonicalUserAddress?.province ?? "Eastern Cape",
+      province: csg?.province ?? canonicalUserAddress?.province ?? null,
       suburbOrArea:
         canonicalUserAddress?.suburb ?? csg?.minorRegion ?? resolved.displaySubtitle ?? null,
       town: canonicalUserAddress?.town ?? csg?.majorRegion ?? null,
@@ -2031,6 +2100,19 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
     canonicalUserAddress,
     canonicalPlanningRegistry,
   ]);
+  const savedSizeWarning =
+    saved && isCsg ? areaDisagreement(bookmark?.area, normalizedParcel.rawProperties) : null;
+  useEffect(() => {
+    if (
+      userId &&
+      savedSizeWarning &&
+      inComparison &&
+      !inComparison.checkSize &&
+      !flagSizeCheck(userId, parcelId, inComparison.createdAt)
+    ) {
+      toast.error("Could not keep the size warning on this browser. Check the survey diagram.");
+    }
+  }, [userId, parcelId, savedSizeWarning, inComparison]);
   const selectedErfGoogleMapsUrl = googleMapsCoordinateUrl(normalizedParcel.coordinates);
 
   async function preparePaidInvestigation() {
@@ -2049,6 +2131,12 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
     setSavingProperty(true);
     try {
       if (saved) {
+        if (
+          !window.confirm(
+            "Remove this saved property and its saved investigation from My Properties? This cannot be undone.",
+          )
+        )
+          return;
         const { error } = await supabase
           .from("saved_properties")
           .delete()
@@ -2059,7 +2147,9 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
           return;
         }
         setSaved(false);
-        toast.success("Removed from saved");
+        if (!forgetComparisonWithPlot(user.id, parcelId))
+          toast.error("Plot removed. Could not clear this browser’s saved comparison.");
+        else toast.success("Removed from saved");
       } else {
         const userData = {
           normalizedParcelId: parcelId,
@@ -2120,19 +2210,33 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
               if (error) throw error;
               baseline = isSavedPropertyUserData(data?.user_data) ? data.user_data : {};
               isNew = !data;
-              return data
-                ? { userData: data.user_data, externalLinks: data.external_links }
-                : null;
+              return data ? { userData: data.user_data, externalLinks: data.external_links } : null;
             },
             write: async (record) => {
               const { data: session } = await supabase.auth.getSession();
-              if (session.session?.user.id !== user.id) throw new Error("The signed-in account changed.");
-              storedUserData = await patchSavedPropertyUserData(parcelId, {
-                ...userData, ...(isNew ? buildSavedInvestigationUserDataPatch(parcelId, readErfWorkspaceState(parcelId, undefined, user.id)) : {}),
-              }, supabase, baseline);
-              const { error } = await supabase.from("saved_properties").update({
-                external_links: record.externalLinks as never,
-              }).eq("user_id", user.id).eq("parcel_id", parcelId);
+              if (session.session?.user.id !== user.id)
+                throw new Error("The signed-in account changed.");
+              storedUserData = await patchSavedPropertyUserData(
+                parcelId,
+                {
+                  ...userData,
+                  ...(isNew
+                    ? buildSavedInvestigationUserDataPatch(
+                        parcelId,
+                        readErfWorkspaceState(parcelId, undefined, user.id),
+                      )
+                    : {}),
+                },
+                supabase,
+                baseline,
+              );
+              const { error } = await supabase
+                .from("saved_properties")
+                .update({
+                  external_links: record.externalLinks as never,
+                })
+                .eq("user_id", user.id)
+                .eq("parcel_id", parcelId);
               if (error) throw error;
             },
           });
@@ -2243,21 +2347,26 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
       currentStepId: null,
       lastMeaningfulActionAt: new Date().toISOString(),
     });
-    setWorkflowFeedback("Step skipped. Easy Erf will move to the next available investigation step.");
+    setWorkflowFeedback(
+      "Step skipped. Easy Erf will move to the next available investigation step.",
+    );
     navigateJourney("investigation", null);
   }
 
   function returnToGuidedInvestigation() {
     const returnStepId = workspaceState.investigation.guidedReturnStepId;
-    setInvestigationPatch({
-      expertWorkspaceOpen: false,
-      guidedReturnStepId: null,
-      ...(returnStepId ? { currentStepId: returnStepId } : {}),
-      lastExpertView:
-        tab !== "investigation" && tab !== "overview"
-          ? tab
-          : workspaceState.investigation.lastExpertView,
-    }, false);
+    setInvestigationPatch(
+      {
+        expertWorkspaceOpen: false,
+        guidedReturnStepId: null,
+        ...(returnStepId ? { currentStepId: returnStepId } : {}),
+        lastExpertView:
+          tab !== "investigation" && tab !== "overview"
+            ? tab
+            : workspaceState.investigation.lastExpertView,
+      },
+      false,
+    );
     navigateJourney("investigation");
     requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
   }
@@ -2287,9 +2396,20 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
     selectWorkbenchTab(view as Tab, { ...options, markStarted: options?.markStarted });
   }
 
-  function navigateJourney(nextTab: Tab, stepId = readErfWorkspaceState(parcelId, undefined, userId).investigation.currentStepId) {
-    const guidedReturnStepId = readErfWorkspaceState(parcelId, undefined, userId).investigation.guidedReturnStepId;
-    writePropertyJourneyLocation({ userId, selection, parcelId, tab: nextTab, stepId, guidedReturnStepId });
+  function navigateJourney(
+    nextTab: Tab,
+    stepId = readErfWorkspaceState(parcelId, undefined, userId).investigation.currentStepId,
+  ) {
+    const guidedReturnStepId = readErfWorkspaceState(parcelId, undefined, userId).investigation
+      .guidedReturnStepId;
+    writePropertyJourneyLocation({
+      userId,
+      selection,
+      parcelId,
+      tab: nextTab,
+      stepId,
+      guidedReturnStepId,
+    });
     setTab(nextTab);
   }
 
@@ -2308,17 +2428,22 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
     }
     const currentInvestigation = readErfWorkspaceState(parcelId, undefined, userId).investigation;
     if (nextTab === "investigation") {
-      setInvestigationPatch({
-        expertWorkspaceOpen: false,
-        lastExpertView:
-          tab !== "investigation" ? tab : currentInvestigation.lastExpertView,
-      }, false);
+      setInvestigationPatch(
+        {
+          expertWorkspaceOpen: false,
+          lastExpertView: tab !== "investigation" ? tab : currentInvestigation.lastExpertView,
+        },
+        false,
+      );
     } else {
-      setInvestigationPatch({
-        expertWorkspaceOpen: true,
-        lastExpertView: nextTab,
-        guidedReturnStepId: options?.guidedReturnStepId ?? null,
-      }, false);
+      setInvestigationPatch(
+        {
+          expertWorkspaceOpen: true,
+          lastExpertView: nextTab,
+          guidedReturnStepId: options?.guidedReturnStepId ?? null,
+        },
+        false,
+      );
     }
     if (options?.markStarted) {
       const progressPatch = workspaceProgressPatchForStartedTab(nextTab);
@@ -2435,15 +2560,16 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
     }
   }
 
+  function canLeaveProperty() {
+    return (
+      !workspaceState.dirty ||
+      typeof window === "undefined" ||
+      window.confirm("You made changes to this erf file. Leave without saving?")
+    );
+  }
+
   function handleBackToMap() {
-    if (
-      workspaceState.dirty &&
-      typeof window !== "undefined" &&
-      !window.confirm("You made changes to this erf file. Leave without saving?")
-    ) {
-      return;
-    }
-    onClose();
+    if (canLeaveProperty()) onClose();
   }
 
   const planningAssessment = useMemo(() => {
@@ -2601,104 +2727,85 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
   return (
     <aside className="pointer-events-auto fixed inset-0 z-[80] flex h-[100dvh] flex-col overflow-hidden bg-[#f8fafc]/96 shadow-[0_28px_90px_rgba(13,27,42,0.28)] backdrop-blur-xl">
       {expertWorkspaceOpen && (
-      <nav className="hidden absolute inset-y-0 left-0 z-40 w-64 overflow-y-auto overscroll-contain border-r border-white/10 bg-[#0D1B2A] p-4 text-white md:flex md:flex-col [scrollbar-width:thin]">
-        <div className="mb-5">
-          <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#FFB86B]">
-            Easy Erf
+        <nav className="hidden absolute inset-y-0 left-0 z-40 w-64 overflow-y-auto overscroll-contain border-r border-white/10 bg-[#0D1B2A] p-4 text-white md:flex md:flex-col [scrollbar-width:thin]">
+          <div className="mb-5">
+            <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#FFB86B]">
+              Easy Erf
+            </div>
+            <div className="mt-2 text-xl font-semibold tracking-tight">Workbench rail</div>
           </div>
-          <div className="mt-2 text-xl font-semibold tracking-tight">Workbench rail</div>
-        </div>
-        <div className="mb-4 rounded-[1.4rem] border border-white/10 bg-white/[0.08] p-4 shadow-[0_20px_44px_-28px_rgba(0,0,0,0.7)]">
-          <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FFB86B]">
-            Erf File
+          <div className="mb-4 rounded-[1.4rem] border border-white/10 bg-white/[0.08] p-4 shadow-[0_20px_44px_-28px_rgba(0,0,0,0.7)]">
+            <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FFB86B]">
+              Erf File
+            </div>
+            <h3 className="mt-2 truncate text-lg font-semibold tracking-tight">
+              {normalizedParcel.erfNumber
+                ? `Erf ${normalizedParcel.erfNumber}`
+                : resolved.displayTitle}
+            </h3>
+            <p className="mt-1 truncate text-xs font-medium text-white/62">{fileArea}</p>
+            <p className="mt-0.5 truncate text-[11px] text-white/48">
+              {fileRegion || "Municipality / province not confirmed"}
+            </p>
+            <div
+              className={cn(
+                "mt-3 inline-flex rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em]",
+                workspaceState.saved
+                  ? "bg-emerald-400/16 text-emerald-100 ring-1 ring-emerald-300/20"
+                  : "bg-[#FFB86B]/16 text-[#FFE0BA] ring-1 ring-[#FFB86B]/20",
+              )}
+            >
+              {workspaceState.dirty
+                ? "Unsaved changes"
+                : workspaceState.saved
+                  ? "Draft saved"
+                  : saved
+                    ? "Plot saved"
+                    : "Preview"}
+            </div>
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={saveErfFile}
+                className="rounded-full bg-[#FF6A00] px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-[#FF7D1F]"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={shareErfFile}
+                className="rounded-full border border-white/14 bg-white/10 px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/16"
+              >
+                {shareCopied ? "Copied" : "Share"}
+              </button>
+              <button
+                type="button"
+                onClick={() => selectWorkbenchTab("reports", { markStarted: true })}
+                className="rounded-full border border-white/14 bg-white/10 px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/16"
+              >
+                Paid
+              </button>
+            </div>
           </div>
-          <h3 className="mt-2 truncate text-lg font-semibold tracking-tight">
-            {normalizedParcel.erfNumber
-              ? `Erf ${normalizedParcel.erfNumber}`
-              : resolved.displayTitle}
-          </h3>
-          <p className="mt-1 truncate text-xs font-medium text-white/62">{fileArea}</p>
-          <p className="mt-0.5 truncate text-[11px] text-white/48">
-            {fileRegion || "Municipality / province not confirmed"}
-          </p>
-          <div
-            className={cn(
-              "mt-3 inline-flex rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em]",
-              workspaceState.saved
-                ? "bg-emerald-400/16 text-emerald-100 ring-1 ring-emerald-300/20"
-                : "bg-[#FFB86B]/16 text-[#FFE0BA] ring-1 ring-[#FFB86B]/20",
-            )}
+          <button
+            type="button"
+            onClick={handleBackToMap}
+            className="mb-6 inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-white/12 bg-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/16"
           >
-            {workspaceState.saved
-              ? workspaceState.dirty
-                ? "Saved / unsaved changes"
-                : "Saved"
-              : "Unsaved"}
-          </div>
-          <div className="mt-4 grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={saveErfFile}
-              className="rounded-full bg-[#FF6A00] px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-[#FF7D1F]"
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              onClick={shareErfFile}
-              className="rounded-full border border-white/14 bg-white/10 px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/16"
-            >
-              {shareCopied ? "Copied" : "Share"}
-            </button>
-            <button
-              type="button"
-              onClick={() => selectWorkbenchTab("reports", { markStarted: true })}
-              className="rounded-full border border-white/14 bg-white/10 px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/16"
-            >
-              Paid
-            </button>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={handleBackToMap}
-          className="mb-6 inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-white/12 bg-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/16"
-        >
-          <X className="h-4 w-4" />
-          Back to full map
-        </button>
-        {expertWorkspaceOpen ? (
-          <>
-            <button
-              type="button"
-              onClick={returnToGuidedInvestigation}
-              className="mb-4 inline-flex min-h-10 w-full items-center justify-center rounded-2xl border border-[#FFB86B]/28 bg-[#FF6A00]/14 px-4 py-2 text-xs font-semibold text-[#FFE0BA] transition hover:bg-[#FF6A00]/22"
-            >
-              Return to guided investigation
-            </button>
-            <div className="space-y-1">
-              {WORKBENCH_NAV.map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => selectWorkbenchTab(item.id)}
-                    className={cn(
-                      "flex min-h-11 w-full items-center justify-between rounded-2xl px-4 py-3 text-left text-sm font-semibold transition",
-                      active
-                        ? "bg-[linear-gradient(135deg,#FF6A00_0%,#B64A09_45%,#0D1B2A_100%)] text-white shadow-[0_16px_36px_-18px_rgba(255,106,0,0.85)] ring-1 ring-[#FFB86B]/35"
-                        : "text-white/72 hover:bg-white/10 hover:text-white",
-                    )}
-                    aria-current={active ? "page" : undefined}
-                  >
-                    {item.label}
-                    {active && <ChevronRight className="h-4 w-4" />}
-                  </button>
-                );
-              })}
-              <div className="mt-2 border-t border-white/10 pt-2">
-                {WORKBENCH_NAV_MORE.map((item) => {
+            <X className="h-4 w-4" />
+            Back to full map
+          </button>
+          {expertWorkspaceOpen ? (
+            <>
+              <button
+                type="button"
+                onClick={returnToGuidedInvestigation}
+                className="mb-4 inline-flex min-h-10 w-full items-center justify-center rounded-2xl border border-[#FFB86B]/28 bg-[#FF6A00]/14 px-4 py-2 text-xs font-semibold text-[#FFE0BA] transition hover:bg-[#FF6A00]/22"
+              >
+                Return to guided investigation
+              </button>
+              <div className="space-y-1">
+                {WORKBENCH_NAV.map((item) => {
                   const active = tab === item.id;
                   return (
                     <button
@@ -2706,64 +2813,85 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
                       type="button"
                       onClick={() => selectWorkbenchTab(item.id)}
                       className={cn(
-                        "flex min-h-10 w-full items-center rounded-2xl px-4 py-2.5 text-left text-xs font-semibold transition",
+                        "flex min-h-11 w-full items-center justify-between rounded-2xl px-4 py-3 text-left text-sm font-semibold transition",
                         active
-                          ? "bg-white/14 text-white"
-                          : "text-white/72 hover:bg-white/8 hover:text-white",
+                          ? "bg-[linear-gradient(135deg,#FF6A00_0%,#B64A09_45%,#0D1B2A_100%)] text-white shadow-[0_16px_36px_-18px_rgba(255,106,0,0.85)] ring-1 ring-[#FFB86B]/35"
+                          : "text-white/72 hover:bg-white/10 hover:text-white",
                       )}
                       aria-current={active ? "page" : undefined}
                     >
                       {item.label}
+                      {active && <ChevronRight className="h-4 w-4" />}
                     </button>
                   );
                 })}
+                <div className="mt-2 border-t border-white/10 pt-2">
+                  {WORKBENCH_NAV_MORE.map((item) => {
+                    const active = tab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => selectWorkbenchTab(item.id)}
+                        className={cn(
+                          "flex min-h-10 w-full items-center rounded-2xl px-4 py-2.5 text-left text-xs font-semibold transition",
+                          active
+                            ? "bg-white/14 text-white"
+                            : "text-white/72 hover:bg-white/8 hover:text-white",
+                        )}
+                        aria-current={active ? "page" : undefined}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
+            </>
+          ) : (
+            <div className="rounded-[1.5rem] border border-white/10 bg-white/[0.07] p-4">
+              <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FFB86B]">
+                Guided mode
+              </div>
+              <p className="mt-2 text-sm leading-6 text-white/72">
+                Follow the eight-step Investigation path first. Expert tools remain available when
+                you need the full workspace.
+              </p>
+              <button
+                type="button"
+                onClick={() => openExpertWorkspace("research")}
+                className="mt-4 inline-flex min-h-10 w-full items-center justify-center rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/16"
+              >
+                Open full research workspace
+              </button>
             </div>
-          </>
-        ) : (
-          <div className="rounded-[1.5rem] border border-white/10 bg-white/[0.07] p-4">
+          )}
+          <div className="mt-auto rounded-[1.5rem] border border-white/10 bg-white/[0.07] p-4">
             <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FFB86B]">
-              Guided mode
+              Paid reports
             </div>
             <p className="mt-2 text-sm leading-6 text-white/72">
-              Follow the eight-step Investigation path first. Expert tools remain available when
-              you need the full workspace.
+              Optional confidence upgrades. Buy a report or upload a PDF you already purchased; the
+              free workflow still works.
             </p>
-            <button
-              type="button"
-              onClick={() => openExpertWorkspace("research")}
-              className="mt-4 inline-flex min-h-10 w-full items-center justify-center rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/16"
-            >
-              Open full research workspace
-            </button>
+            <div className="mt-4 grid gap-2">
+              <button
+                type="button"
+                onClick={() => selectWorkbenchTab("reports", { markStarted: true })}
+                className="inline-flex min-h-10 items-center justify-center rounded-full bg-[#FF6A00] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#FF7D1F]"
+              >
+                Buy a report
+              </button>
+              <button
+                type="button"
+                onClick={() => selectWorkbenchTab("reports", { markStarted: true })}
+                className="inline-flex min-h-10 items-center justify-center rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/16"
+              >
+                Upload report PDF
+              </button>
+            </div>
           </div>
-        )}
-        <div className="mt-auto rounded-[1.5rem] border border-white/10 bg-white/[0.07] p-4">
-          <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FFB86B]">
-            Paid reports
-          </div>
-          <p className="mt-2 text-sm leading-6 text-white/72">
-            Optional confidence upgrades. Buy a report or upload a PDF you already purchased; the
-            free workflow still works.
-          </p>
-          <div className="mt-4 grid gap-2">
-            <button
-              type="button"
-              onClick={() => selectWorkbenchTab("reports", { markStarted: true })}
-              className="inline-flex min-h-10 items-center justify-center rounded-full bg-[#FF6A00] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#FF7D1F]"
-            >
-              Buy a report
-            </button>
-            <button
-              type="button"
-              onClick={() => selectWorkbenchTab("reports", { markStarted: true })}
-              className="inline-flex min-h-10 items-center justify-center rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/16"
-            >
-              Upload report PDF
-            </button>
-          </div>
-        </div>
-      </nav>
+        </nav>
       )}
 
       <header
@@ -2776,16 +2904,18 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
           <div className="mb-1 hidden text-[10px] font-bold uppercase tracking-[0.2em] text-[#FF6A00] md:block">
             {isOverview ? "Property overview" : "Erf Workbench"}
           </div>
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight text-foreground md:mt-1 md:text-lg">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 className="min-w-0 flex-auto break-words text-base font-semibold tracking-tight text-foreground md:mt-1 md:text-lg">
               {resolved.displayTitle}
             </h2>
             <div className="inline-flex shrink-0 rounded-full bg-[#0D1B2A]/8 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] text-[#0D1B2A] md:hidden">
-              {workspaceState.saved
-                ? workspaceState.dirty
-                  ? "Unsaved changes"
-                  : "Saved"
-                : "Unsaved"}
+              {workspaceState.dirty
+                ? "Unsaved changes"
+                : workspaceState.saved
+                  ? "Draft saved"
+                  : saved
+                    ? "Plot saved"
+                    : "Preview"}
             </div>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider md:mt-0 md:text-[10px]">
@@ -2853,6 +2983,24 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
             <span className="sm:hidden">Map</span>
           </button>
         </div>
+        {inComparison && (
+          <button
+            type="button"
+            className="min-h-11 w-full rounded-xl bg-teal-50 px-3 text-sm font-semibold text-teal-900 hover:bg-teal-100"
+            onClick={() => {
+              if (!canLeaveProperty() || !userId || !bookmark?.createdAt) return;
+              if (savedSizeWarning && !flagSizeCheck(userId, parcelId, bookmark.createdAt)) {
+                toast.error(
+                  "Could not attach the size warning. Reopen My Properties and check the saved pair.",
+                );
+                return;
+              }
+              window.location.assign("/dashboard#comparison");
+            }}
+          >
+            Back to comparison
+          </button>
+        )}
         {expertWorkspaceOpen ? (
           <nav
             className="mobile-workbench-nav -mx-1 flex w-full gap-2 overflow-x-auto pb-1 md:hidden"
@@ -2959,6 +3107,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
         {isOverview && (
           <section className="mx-4 mt-4 md:mx-7 md:mt-7">
             <PropertyFirstRead
+              savedSizeWarning={savedSizeWarning}
               takeoverSlot={takeoverOffer}
               parcel={normalizedParcel}
               displayTitle={resolved.displayTitle}
@@ -3033,6 +3182,14 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
 
         {isInvestigation ? (
           <section className="mx-4 mt-4 md:mx-7 md:mt-7">
+            {savedSizeWarning && (
+              <p
+                role="status"
+                className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-medium leading-6 text-amber-950"
+              >
+                {savedSizeWarning}
+              </p>
+            )}
             <InvestigationHome
               parcel={normalizedParcel}
               userId={userId}

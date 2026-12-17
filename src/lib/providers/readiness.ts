@@ -84,7 +84,12 @@ export const PROVIDER_READINESS: ProviderReadiness[] = [
     legal: "Internal — synthetic data only",
     items: [
       ...adapterShared("demo", "Demo"),
-      { id: "data", label: "Source dataset bundled", status: "done", ref: "src/data/properties.ts" },
+      {
+        id: "data",
+        label: "Source dataset bundled",
+        status: "done",
+        ref: "src/data/properties.ts",
+      },
     ],
   },
   {
@@ -158,7 +163,12 @@ export const PROVIDER_READINESS: ProviderReadiness[] = [
     items: [
       ...adapterShared("windeed", "WinDeed"),
       { id: "purpose", label: "Purpose-of-use prompt before every lookup", status: "todo" },
-      { id: "id-masking", label: "ID number masking respected in UI", status: "partial", ref: "Field.compliance.displayAllowed" },
+      {
+        id: "id-masking",
+        label: "ID number masking respected in UI",
+        status: "partial",
+        ref: "Field.compliance.displayAllowed",
+      },
       { id: "billing", label: "Per-query billing capture", status: "todo" },
     ],
   },
@@ -167,10 +177,34 @@ export const PROVIDER_READINESS: ProviderReadiness[] = [
     name: "Lightstone",
     legal: "Commercial contract + AVM display rules",
     items: [
-      ...adapterShared("lightstone", "Lightstone"),
-      { id: "comparables", label: "getComparables(id) extension on contract", status: "todo" },
-      { id: "avm-version", label: "Persist AVM model_version with cached valuations", status: "todo" },
-      { id: "report-webhook", label: "Webhook → mark report_orders complete + attach PDF", status: "todo", ref: "/api/public/webhooks/lightstone" },
+      {
+        id: "rights",
+        label:
+          "Confirm permitted fields, purpose, display, retention, export, deletion and cost in writing",
+        status: "blocked",
+      },
+      {
+        id: "contract",
+        label: "Synthetic order binding, cost and data quality checks only",
+        status: "partial",
+        ref: "src/lib/providers/lightstoneReadiness.ts",
+      },
+      {
+        id: "adapter",
+        label: "Server-only adapter and authenticated test agreement",
+        status: "blocked",
+      },
+      {
+        id: "spend",
+        label: "Atomic reservation, per-order cap and timeout reconciliation",
+        status: "todo",
+      },
+      {
+        id: "delivery",
+        label:
+          "Approved evidence only. Require human approval and explicit delivery before customer access.",
+        status: "todo",
+      },
     ],
   },
 ];

@@ -16,14 +16,16 @@ export function CustomerWorkspaceShell({
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <TopNav />
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-16 pt-28 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-16 pt-20 sm:px-6 sm:pt-28">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="hidden items-center gap-1.5 rounded-full bg-muted sm:inline-flex px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
               <Sparkles className="h-3 w-3 text-accent" /> My Easy Erf
             </span>
-            <h1 className="mt-2 text-2xl font-semibold tracking-tight md:text-3xl">My Properties</h1>
-            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight md:text-3xl">
+              My Properties
+            </h1>
+            <p className="mt-1 hidden max-w-2xl sm:block text-sm leading-relaxed text-muted-foreground">
               Keep your saved property investigations and done-for-you reports in one place.
             </p>
           </div>
@@ -35,7 +37,11 @@ export function CustomerWorkspaceShell({
           </Link>
         </div>
 
-        <div className="mt-6 flex flex-wrap gap-2" role="tablist" aria-label="My Properties sections">
+        <div
+          className="mt-4 flex flex-wrap gap-2 sm:mt-6"
+          role="tablist"
+          aria-label="My Properties sections"
+        >
           <Link
             to="/dashboard"
             role="tab"
@@ -62,7 +68,7 @@ export function CustomerWorkspaceShell({
           </Link>
         </div>
 
-        <div className="mt-8" role="tabpanel">
+        <div className="mt-4 md:mt-8" role="tabpanel">
           {children}
         </div>
       </main>

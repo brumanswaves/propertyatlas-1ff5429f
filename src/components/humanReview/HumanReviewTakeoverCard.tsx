@@ -1,3 +1,4 @@
+import { ordersOpen } from "@/lib/buyerJourney";
 import { ArrowRight, CheckCircle2, ShieldCheck } from "lucide-react";
 import {
   DONE_FOR_YOU_INVESTIGATION_NAME,
@@ -130,10 +131,15 @@ function TakeoverCardContent({ hasConfirmedParcel, href, onPrepare }: TakeoverCa
               : "Find property on map"}
           <ArrowRight className="h-4 w-4" />
         </a>
-        {error && <p role="alert" className="max-w-sm text-sm text-destructive">{error}</p>}
+        {error && (
+          <p role="alert" className="max-w-sm text-sm text-destructive">
+            {error}
+          </p>
+        )}
         {hasConfirmedParcel ? (
           <div className="text-left text-[10px] leading-4 text-[#64748B] lg:max-w-[17rem] lg:text-right">
-            Property research and due-diligence support, not professional advice or municipal approval.
+            Property research and due-diligence support, not professional advice or municipal
+            approval.
           </div>
         ) : null}
       </div>
@@ -172,7 +178,8 @@ function TopTakeoverBar({
             Easy Erf + a human reviewer does the investigation.
           </div>
           <div className="mt-0.5 break-words text-xs text-[#64748B]">
-            {propertyReference || "This selected erf"} · Your completed work stays with this property.
+            {propertyReference || "This selected erf"} · Your completed work stays with this
+            property.
           </div>
         </div>
         <a
@@ -186,7 +193,10 @@ function TopTakeoverBar({
         </a>
       </div>
       {error ? (
-        <p role="alert" className="border-t border-red-200 bg-red-50 px-5 py-2 text-xs text-red-800">
+        <p
+          role="alert"
+          className="border-t border-red-200 bg-red-50 px-5 py-2 text-xs text-red-800"
+        >
           {error}
         </p>
       ) : null}
@@ -212,13 +222,26 @@ export function HumanReviewTakeoverCard({
     ? buildHumanReviewHref({ parcelId, propertyReference, source })
     : "/";
 
+  if (!ordersOpen() && hasConfirmedParcel) {
+    return (
+      <aside
+        data-done-for-you-prominent
+        aria-label="Done-for-You Property Investigation option"
+        className="report-no-print rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-800"
+      >
+        <a
+          className="inline-flex min-h-11 items-center font-bold text-[#126557] underline underline-offset-4"
+          href="/pricing"
+        >
+          What the R999 human review covers
+        </a>
+        <p>Paid orders are closed. You can still investigate for free.</p>
+      </aside>
+    );
+  }
   if (compact && hasConfirmedParcel) {
     return (
-      <TopTakeoverBar
-        href={href}
-        propertyReference={propertyReference}
-        onPrepare={onPrepare}
-      />
+      <TopTakeoverBar href={href} propertyReference={propertyReference} onPrepare={onPrepare} />
     );
   }
 
@@ -228,7 +251,11 @@ export function HumanReviewTakeoverCard({
       aria-label="Done-for-You Property Investigation option"
       data-done-for-you-prominent
     >
-      <TakeoverCardContent hasConfirmedParcel={hasConfirmedParcel} href={href} onPrepare={onPrepare} />
+      <TakeoverCardContent
+        hasConfirmedParcel={hasConfirmedParcel}
+        href={href}
+        onPrepare={onPrepare}
+      />
     </aside>
   );
 }

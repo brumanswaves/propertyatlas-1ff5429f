@@ -370,7 +370,7 @@ export function officialFeatureMatchesSavedParcelId(
       }
       return (
         identity.erfNumber === requestedErf &&
-        (identity.portion ?? "0") === requestedPortion &&
+        identity.portion === requestedPortion &&
         contextMatchesRequestedPlace(properties, requestedProvince, requestedMunicipality)
       );
     }
@@ -398,19 +398,32 @@ export function buildSelectedOfficialParcelId(selection: {
 }): string {
   const p = selection.properties;
   const csg = selection.layer === "csg-parcels";
-  const municipality = ["MUNICIPALITY", "MUNICIPAL", "MUN_NAME", "MUNIC_NAME", "LOCAL_MUNICIPALITY", "LOCAL_MUNIC"]
-    .map((key) => p[key]).find((value) => (typeof value === "string" && value.trim()) || (typeof value === "number" && Number.isFinite(value)));
+  const municipality = [
+    "MUNICIPALITY",
+    "MUNICIPAL",
+    "MUN_NAME",
+    "MUNIC_NAME",
+    "LOCAL_MUNICIPALITY",
+    "LOCAL_MUNIC",
+  ]
+    .map((key) => p[key])
+    .find(
+      (value) =>
+        (typeof value === "string" && value.trim()) ||
+        (typeof value === "number" && Number.isFinite(value)),
+    );
   return buildOfficialParcelId({
-    source: csg ? "csg" : "kouga", layer: selection.layer,
+    source: csg ? "csg" : "kouga",
+    layer: selection.layer,
     objectId: (p.OBJECTID ?? p.ObjectID ?? p.objectid) as string | number | undefined,
-    lpi: csg ? p.ID as string | undefined : undefined,
-    parcelKey: csg ? p.PRCL_KEY as string | undefined : undefined,
-    erfNumber: csg ? (p.PARCEL_NO ?? p.TAG_VALUE) as string | number | undefined : undefined,
-    portion: csg ? (p.PORTION ?? 0) as string | number : 0,
+    lpi: csg ? (p.ID as string | undefined) : undefined,
+    parcelKey: csg ? (p.PRCL_KEY as string | undefined) : undefined,
+    erfNumber: csg ? ((p.PARCEL_NO ?? p.TAG_VALUE) as string | number | undefined) : undefined,
+    portion: csg ? (p.PORTION as string | number | undefined) : undefined,
     municipality: municipality == null ? null : String(municipality).trim(),
-    province: csg ? (p.PROVINCE ?? "Eastern Cape") as string : "Eastern Cape",
-    lng: csg ? (p.TAG_X ?? selection.lngLat[0]) as number : selection.lngLat[0],
-    lat: csg ? (p.TAG_Y ?? selection.lngLat[1]) as number : selection.lngLat[1],
+    province: csg ? ((p.PROVINCE ?? p.PROV_NAME) as string | undefined) : undefined,
+    lng: csg ? ((p.TAG_X ?? selection.lngLat[0]) as number) : selection.lngLat[0],
+    lat: csg ? ((p.TAG_Y ?? selection.lngLat[1]) as number) : selection.lngLat[1],
   });
 }
 
@@ -432,7 +445,7 @@ export function buildOfficialParcelId(input: OfficialParcelIdInput): string {
       normalizeParcelIdPart(input.province),
       normalizeParcelIdPart(input.municipality),
       normalizeParcelIdPart(input.erfNumber),
-      normalizeParcelIdPart(input.portion ?? 0),
+      normalizeParcelIdPart(input.portion),
     ]);
     if (erfParts) return `csg:erf:${erfParts.join(":")}`;
   }

@@ -22,13 +22,14 @@ import {
   testStaticGeoJson,
   type PublicDataResult,
 } from "@/lib/providers/publicDataClient";
+import { plotAtTap, type PlotPick } from "@/lib/search/plotAtTap";
 import type { OfficialParcelFeature } from "@/lib/search/officialParcelIndex";
 
 const TOKEN = import.meta.env.VITE_MAPBOX_ACCESS_TOKEN as string | undefined;
 
 export type MapStyleId = "satellite" | "streets" | "terrain" | "dark";
 
-export const STYLE_URLS: Record<MapStyleId, string> = {
+const STYLE_URLS: Record<MapStyleId, string> = {
   satellite: "mapbox://styles/mapbox/satellite-streets-v12",
   streets: "mapbox://styles/mapbox/streets-v12",
   terrain: "mapbox://styles/mapbox/outdoors-v12",
@@ -57,7 +58,6 @@ export interface OfficialFeatureSelection {
   geometry?: GeoJSON.Geometry | null;
   lngLat: [number, number];
 }
-
 
 export interface OfficialLayerStatus {
   csg: {
@@ -91,7 +91,12 @@ export interface AddressSearchTarget {
 export interface SearchHighlightOfficialParcel {
   id: string;
   title: string;
-  confidence?: "exact_official_match" | "address_inside_official_parcel" | "likely_nearby_parcel" | "address_only" | "no_match";
+  confidence?:
+    | "exact_official_match"
+    | "address_inside_official_parcel"
+    | "likely_nearby_parcel"
+    | "address_only"
+    | "no_match";
   layer: OfficialFeatureLayer;
   properties: Record<string, unknown>;
   lngLat: [number, number];
@@ -122,6 +127,11 @@ interface Props {
   layers: MapLayers;
   mapStyle: MapStyleId;
   showTestGeometry?: boolean;
+  onFrameStreet?: () => void;
+  onPlotScaleChange?: (close: boolean) => void;
+  onPickPlot?: (result: PlotPick) => void;
+  pickedGeometry?: GeoJSON.Geometry | null;
+  reloadParcels?: number;
   onSelectOfficial?: (sel: OfficialFeatureSelection | null) => void;
   onOfficialStatus?: (s: OfficialLayerStatus) => void;
   officialReopenTarget?: OfficialReopenTarget | null;
@@ -384,6 +394,11 @@ export function MapCanvas({
   layers,
   mapStyle,
   showTestGeometry = false,
+  onPickPlot,
+  onFrameStreet,
+  onPlotScaleChange,
+  pickedGeometry,
+  reloadParcels,
   onSelectOfficial,
   onOfficialStatus,
   officialReopenTarget,
@@ -422,6 +437,10 @@ export function MapCanvas({
 
   const filtered = useMemo(() => (filterFn ? PROPERTIES.filter(filterFn) : PROPERTIES), [filterFn]);
   const filteredIds = useMemo(() => new Set(filtered.map((p) => p.id)), [filtered]);
+  const pickHandler = useRef(onPickPlot);
+  useEffect(() => {
+    pickHandler.current = onPickPlot;
+  }, [onPickPlot]);
   const publishOfficialFeatures = useCallback(() => {
     onOfficialFeaturesChange?.([
       ...officialFeaturesRef.current["csg-parcels"],
@@ -470,7 +489,6 @@ export function MapCanvas({
         geometry: (feature.geometry ?? null) as GeoJSON.Geometry | null,
         lngLat,
       });
-
     },
     [clearOfficialSelectedFeature, onSelect, onSelectOfficial],
   );
@@ -509,13 +527,6 @@ export function MapCanvas({
 
     map.addControl(
       new mapboxgl.NavigationControl({ visualizePitch: true, showCompass: true }),
-      "bottom-right",
-    );
-    map.addControl(
-      new mapboxgl.GeolocateControl({
-        positionOptions: { enableHighAccuracy: true },
-        trackUserLocation: true,
-      }),
       "bottom-right",
     );
     map.addControl(new mapboxgl.AttributionControl({ compact: true }), "bottom-left");
@@ -576,16 +587,31 @@ export function MapCanvas({
     const map = mapRef.current;
     if (!map || !ready) return;
 
+    let current = true;
+    const active = () => current && mapRef.current === map;
+    const cancel = () => {
+      current = false;
+      onLocateResult?.(null);
+    };
+    userLocationMarkerRef.current?.remove();
+    userLocationMarkerRef.current = null;
     const unavailableMessage =
       "Location permission was not granted. You can still search by address, suburb, erf number, LPI, or parcel key.";
-    if (!("geolocation" in navigator)) {
-      onLocateResult?.(unavailableMessage);
+    if (!navigator.geolocation) {
+      onLocateResult?.("Location unavailable. Search by erf number and town.");
       return;
     }
-
-    onLocateResult?.("Locating you...");
+    map.once("dragstart", cancel);
+    onLocateResult?.("Finding your position…");
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        if (!active()) return;
+        map.off("dragstart", cancel);
+        const { latitude, longitude } = position.coords;
+        if (!(longitude >= 16 && longitude <= 33 && latitude >= -35 && latitude <= -22)) {
+          onLocateResult?.("Outside the South African map area. Search by erf number and town.");
+          return;
+        }
         const lngLat: [number, number] = [position.coords.longitude, position.coords.latitude];
         const accuracy = position.coords.accuracy;
         const hasAccuracy = Number.isFinite(accuracy) && accuracy > 0;
@@ -601,8 +627,10 @@ export function MapCanvas({
 
         userLocationMarkerRef.current?.remove();
         const el = document.createElement("div");
+        el.title = "Your last location fix";
+        el.style.pointerEvents = "none";
         el.className =
-          "h-5 w-5 rounded-full border-2 border-white bg-[#FF6A00] shadow-[0_0_0_8px_rgba(255,106,0,0.18),0_0_0_18px_rgba(255,106,0,0.08),0_10px_24px_rgba(13,27,42,0.28)]";
+          "h-5 w-5 rounded-full border-[3px] border-white bg-[#176cfd] shadow-[0_0_0_10px_rgba(23,108,253,0.2),0_2px_8px_rgba(13,27,42,0.38)]";
         userLocationMarkerRef.current = new mapboxgl.Marker({ element: el, anchor: "center" })
           .setLngLat(lngLat)
           .addTo(map);
@@ -611,23 +639,38 @@ export function MapCanvas({
           const roundedAccuracy = Math.max(1, Math.round(accuracy));
           const suffix =
             accuracy > 100
-              ? " Approximate location. Search or click a parcel for official erf research."
-              : " Search or click a parcel for official erf research.";
+              ? " Approximate location. Check the street before picking a plot."
+              : " Tap the plot you mean.";
           onLocateResult?.(`Location accuracy: about ${roundedAccuracy} meters.${suffix}`);
         } else {
-          onLocateResult?.(
-            "Map centered on your approximate location. Search or click a parcel for official erf research.",
-          );
+          onLocateResult?.("Approximate position. Check the street before picking a plot.");
         }
       },
-      () => onLocateResult?.(unavailableMessage),
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+      (error) => {
+        if (!active()) return;
+        map.off("dragstart", cancel);
+        onLocateResult?.(
+          error.code === 1
+            ? unavailableMessage
+            : "Couldn’t locate you. Try again or search by erf and town.",
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
     );
+    return () => {
+      current = false;
+      map.off("dragstart", cancel);
+    };
   }, [locateRequestId, onLocateResult, ready]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !ready || !addressSearchTarget) return;
+    if (!addressSearchTarget) {
+      addressSearchMarkerRef.current?.remove();
+      addressSearchMarkerRef.current = null;
+      return;
+    }
+    if (!map || !ready) return;
 
     const lngLat: [number, number] = [addressSearchTarget.lng, addressSearchTarget.lat];
     map.flyTo({
@@ -881,6 +924,50 @@ export function MapCanvas({
           "line-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 0.75, 0.45],
           "line-blur": 2,
         },
+      });
+      if (map.getStyle()?.glyphs) {
+        map.addLayer({
+          id: "erf-numbers",
+          type: "symbol",
+          source: "csg-parcels",
+          minzoom: 16,
+          layout: {
+            visibility: "none",
+            "text-field": [
+              "to-string",
+              [
+                "coalesce",
+                ["get", "PARCEL_NO"],
+                ["get", "TAG_VALUE"],
+                ["get", "ERF_NO"],
+                ["get", "ERF"],
+                ["get", "ERF_NUMBER"],
+                "",
+              ],
+            ],
+            "text-size": ["interpolate", ["linear"], ["zoom"], 16, 11, 19, 15],
+            "text-padding": 6,
+          },
+          paint: { "text-color": "#fff", "text-halo-color": "#0d2335", "text-halo-width": 1.8 },
+        });
+      }
+      // A separate source keeps the chosen outline independent of tile splits and regenerated ids.
+      if (!map.getSource("picked-plot"))
+        map.addSource("picked-plot", {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+        });
+      map.addLayer({
+        id: "picked-interior",
+        type: "fill",
+        source: "picked-plot",
+        paint: { "fill-color": "#ff7a18", "fill-opacity": 0.32 },
+      });
+      map.addLayer({
+        id: "picked-edge",
+        type: "line",
+        source: "picked-plot",
+        paint: { "line-color": "#ff7917", "line-width": 4 },
       });
 
       // ===== Official public data: Kouga zoning polygons (server-proxied) =====
@@ -1141,10 +1228,22 @@ export function MapCanvas({
     set("heat-seller", layers.sellerHeat);
     set("csg-parcels-fill", layers.csgParcels);
     set("csg-parcels-outline", layers.csgParcels);
+    set("erf-numbers", layers.csgParcels);
     set("csg-parcels-outline-glow", layers.csgParcels);
     set("kouga-zoning-fill", layers.kougaZoning);
     set("kouga-zoning-outline", layers.kougaZoning);
   }, [layers, styleVersion, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const source = map.getSource("picked-plot") as mapboxgl.GeoJSONSource | undefined;
+    source?.setData(
+      pickedGeometry && layers.csgParcels
+        ? { type: "Feature", geometry: pickedGeometry, properties: {} }
+        : { type: "FeatureCollection", features: [] },
+    );
+  }, [pickedGeometry, layers.csgParcels, ready, styleVersion]);
 
   // Fetch CSG / Kouga GeoJSON through the public-data fallback chain when toggled or after pan/zoom.
   useEffect(() => {
@@ -1161,6 +1260,7 @@ export function MapCanvas({
     }
 
     const CSG_MIN_ZOOM = 13.5;
+    const PICK_MIN_ZOOM = 16;
     const KOUGA_MIN_ZOOM = 11.5;
     let cancelled = false;
     let viewportRequest = 0;
@@ -1218,13 +1318,7 @@ export function MapCanvas({
         return { status: null, message: undefined as string | undefined };
       }
       const storageKey = layer === "csg-parcels" ? "pa.arcgis.csg.meta" : "pa.arcgis.kouga.meta";
-      try {
-        window.localStorage.setItem(storageKey, JSON.stringify(result));
-      } catch {
-        // Ignore storage failures; layer status still updates from the live result.
-      }
-      if (cancelled) return { status: null, message: undefined as string | undefined };
-
+      // Never persist viewport results. Request diagnostics may include a GPS-centred bbox.
       if (result.features.length > 0) {
         const sourceUpdated = setOfficialSource(layer, result, false);
         try {
@@ -1305,6 +1399,7 @@ export function MapCanvas({
         b.getNorth(),
       ];
       const zoom = map.getZoom();
+      onPlotScaleChange?.(zoom >= PICK_MIN_ZOOM);
       const nextMsgs: { csg?: string; kouga?: string } = {};
       const status: OfficialLayerStatus = {
         csg: { state: layers.csgParcels ? "loading" : "off", count: 0 },
@@ -1381,20 +1476,34 @@ export function MapCanvas({
     };
     map.on("moveend", onMove);
 
-    // Click handlers for public-data layers — surface the official feature in the panel.
-    const onCsgClick = (
-      e: mapboxgl.MapMouseEvent & { features?: mapboxgl.MapboxGeoJSONFeature[] },
-    ) => {
-      const f = e.features?.[0];
-      if (!f) return;
-      selectOfficialFeature(map, f, "csg-parcels", [e.lngLat.lng, e.lngLat.lat]);
-    };
-    const onKougaClick = (
-      e: mapboxgl.MapMouseEvent & { features?: mapboxgl.MapboxGeoJSONFeature[] },
-    ) => {
-      const f = e.features?.[0];
-      if (!f) return;
-      selectOfficialFeature(map, f, "kouga-zoning", [e.lngLat.lng, e.lngLat.lat]);
+    // A tap is one decision, even where zoning and cadastral layers overlap.
+    const onMapTap = (e: mapboxgl.MapMouseEvent) => {
+      const choose = pickHandler.current;
+      if (!choose) return;
+      const point: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      if (layers.csgParcels && map.getLayer("csg-parcels-fill")) {
+        // At neighbourhood scale one fingertip can cover several stands.
+        // The first tap only frames the street. Require a second, deliberate pick.
+        if (map.getZoom() < PICK_MIN_ZOOM) {
+          onFrameStreet?.();
+          map.easeTo({ center: point, zoom: 17.5, duration: 650 });
+          return;
+        }
+        if (map.isMoving()) return;
+        const hits = map.queryRenderedFeatures(e.point, { layers: ["csg-parcels-fill"] });
+        choose(
+          plotAtTap(
+            officialFeaturesRef.current["csg-parcels"],
+            hits.map((h) => h.properties ?? {}),
+            point,
+          ),
+        );
+        return;
+      }
+      if (!layers.csgParcels && layers.kougaZoning && map.getLayer("kouga-zoning-fill")) {
+        const hits = map.queryRenderedFeatures(e.point, { layers: ["kouga-zoning-fill"] });
+        if (hits.length === 1) selectOfficialFeature(map, hits[0], "kouga-zoning", point);
+      }
     };
     const onCsgEnter = () => {
       map.getCanvas().style.cursor = "pointer";
@@ -1402,8 +1511,7 @@ export function MapCanvas({
     const onCsgLeave = () => {
       map.getCanvas().style.cursor = "";
     };
-    map.on("click", "csg-parcels-fill", onCsgClick);
-    map.on("click", "kouga-zoning-fill", onKougaClick);
+    map.on("click", onMapTap);
     map.on("mouseenter", "csg-parcels-fill", onCsgEnter);
     map.on("mouseleave", "csg-parcels-fill", onCsgLeave);
     map.on("mouseenter", "kouga-zoning-fill", onCsgEnter);
@@ -1412,8 +1520,7 @@ export function MapCanvas({
     return () => {
       cancelled = true;
       map.off("moveend", onMove);
-      map.off("click", "csg-parcels-fill", onCsgClick);
-      map.off("click", "kouga-zoning-fill", onKougaClick);
+      map.off("click", onMapTap);
       map.off("mouseenter", "csg-parcels-fill", onCsgEnter);
       map.off("mouseleave", "csg-parcels-fill", onCsgLeave);
       map.off("mouseenter", "kouga-zoning-fill", onCsgEnter);
@@ -1426,8 +1533,11 @@ export function MapCanvas({
     styleVersion,
     showTestGeometry,
     onOfficialStatus,
+    onFrameStreet,
+    onPlotScaleChange,
     publishOfficialFeatures,
     selectOfficialFeature,
+    reloadParcels,
   ]);
 
   // Update filtered feature state
@@ -1709,10 +1819,9 @@ export function MapCanvas({
       <div className="absolute inset-0 grid place-items-center bg-gradient-ocean text-white">
         <div className="max-w-md rounded-2xl border border-white/10 bg-black/40 p-6 text-center backdrop-blur">
           <AlertTriangle className="mx-auto mb-2 h-6 w-6 text-accent" />
-          <div className="text-base font-semibold">Mapbox token missing</div>
+          <div className="text-base font-semibold">Map unavailable</div>
           <p className="mt-1 text-sm text-white/70">
-            Set <code className="rounded bg-white/10 px-1">VITE_MAPBOX_ACCESS_TOKEN</code> in your
-            environment to load the map.
+            Search by erf number and town above to check available records.
           </p>
         </div>
       </div>
@@ -1724,15 +1833,16 @@ export function MapCanvas({
       <div
         ref={containerRef}
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
-        aria-label="St Francis Bay property map"
+        aria-label="South African property map"
       />
-      {/* Layer status messages are surfaced via OfficialPill / LayerSwitcher and /admin/public-data-debug. */}
       {mapError && (
         <div className="absolute inset-0 z-10 grid place-items-center bg-gradient-ocean p-4 text-white">
           <div className="max-w-md rounded-2xl border border-white/10 bg-black/40 p-6 text-center backdrop-blur">
             <AlertTriangle className="mx-auto mb-2 h-6 w-6 text-accent" />
             <div className="text-base font-semibold">Map couldn't render</div>
-            <p className="mt-1 text-sm text-white/70">{mapError}</p>
+            <p className="mt-1 text-sm text-white/70">
+              Try again or search by erf number and town.
+            </p>
             <button
               type="button"
               onClick={() => {

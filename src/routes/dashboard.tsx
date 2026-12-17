@@ -20,6 +20,13 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  forgetComparisonWithPlot,
+  useSavedComparison,
+  needsSizeCheck,
+} from "@/lib/workbench/savedComparison";
+import { PlotComparison } from "@/components/account/PlotComparison";
+import { comparisonPlot } from "@/lib/workbench/compareSavedPlots";
 import { CustomerWorkspaceShell } from "@/components/account/CustomerWorkspaceShell";
 import { useAuth } from "@/lib/auth/useAuth";
 import { StaffDashboardLinks } from "@/components/admin/StaffDashboardLinks";
@@ -100,6 +107,7 @@ function AccountDashboard({ userId }: { userId: string }) {
   // Hide the previous account's rows, counts and activity during the render
   // before effect cleanup runs, as well as while the next request is pending.
   const currentResponse = userId && response?.userId === userId ? response : null;
+  const comparison = useSavedComparison(currentResponse?.complete ? userId : null);
   const saved = currentResponse?.saved ?? EMPTY_SAVED;
   const notes = currentResponse?.notes ?? EMPTY_NOTES;
   const loadingRows = !currentResponse;
@@ -131,6 +139,15 @@ function AccountDashboard({ userId }: { userId: string }) {
     [saved],
   );
 
+  const comparable = useMemo(
+    () =>
+      rows
+        .filter(({ row }) => row.parcel_id.startsWith("csg:") && !row.sizeTest)
+        .map(({ row, summary }) =>
+          comparisonPlot(row, summary, savedTitle(row), propertyHref(row)),
+        ),
+    [rows],
+  );
   const counts = useMemo(() => {
     const countKnown = (values: Array<boolean | null>) =>
       values.some((value) => value === null) ? "Status unavailable" : values.filter(Boolean).length;
@@ -197,14 +214,16 @@ function AccountDashboard({ userId }: { userId: string }) {
         ? { ...current, saved: current.saved.filter((row) => row.parcel_id !== parcelId) }
         : current,
     );
-    toast.success("Saved property removed");
+    if (!forgetComparisonWithPlot(userId, parcelId))
+      toast.error("Plot removed. Could not clear this browser’s saved comparison.");
+    else toast.success("Saved property removed");
   }
 
   return (
     <CustomerWorkspaceShell activeTab="investigations">
       <StaffDashboardLinks />
-      <section aria-label="My Investigations">
-        <div>
+      <section aria-label="My Investigations" className="flex flex-col">
+        <div className="hidden md:block">
           <h2 className="text-xl font-semibold tracking-tight md:text-2xl">My Investigations</h2>
           <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">
             See every property you saved, where you left off, and the investigation work already
@@ -212,7 +231,18 @@ function AccountDashboard({ userId }: { userId: string }) {
           </p>
         </div>
 
-        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {currentResponse && !currentResponse.failed && (
+          <PlotComparison
+            key={JSON.stringify([
+              currentResponse.complete,
+              userId,
+              ...comparable.map((p) => [p.id, p.createdAt]),
+            ])}
+            plots={comparable}
+            owner={currentResponse.complete ? userId : undefined}
+          />
+        )}
+        <div className="order-last mt-6 grid grid-cols-2 gap-3 md:order-none lg:grid-cols-4">
           <KpiCard
             icon={<Bookmark className="h-4 w-4" />}
             label="Saved properties"
@@ -235,11 +265,10 @@ function AccountDashboard({ userId }: { userId: string }) {
           />
         </div>
 
-        <section className="mt-10">
+        <section className="mt-5 md:mt-10">
           <SectionTitle icon={<Bookmark className="h-3.5 w-3.5" />}>Your properties</SectionTitle>
           <p className="mt-2 max-w-2xl text-xs leading-relaxed text-muted-foreground">
-            Saved status comes from investigation metadata. Unsaved browser drafts may be newer and
-            stay unchanged until you open the property.
+            Open a plot to see your latest work. Drafts on this device may be newer.
           </p>
 
           {currentResponse && !currentResponse.failed && !currentResponse.complete && (
@@ -286,7 +315,7 @@ function AccountDashboard({ userId }: { userId: string }) {
             <EmptyCard
               icon={<Bookmark className="h-5 w-5" />}
               title="No saved properties yet"
-              body="Find an erf, open Property Overview, then save it when you want Easy Erf to keep it in My Investigations."
+              body="Tap a plot on the satellite map and choose Save plot. Save a second plot to compare them here."
               cta={{ to: "/", label: "Find a Property" }}
             />
           ) : (
@@ -296,6 +325,10 @@ function AccountDashboard({ userId }: { userId: string }) {
                   key={row.parcel_id}
                   row={row}
                   summary={summary}
+                  disputed={needsSizeCheck(comparison, {
+                    id: row.parcel_id,
+                    createdAt: row.created_at,
+                  })}
                   onRemove={removeSavedProperty}
                 />
               ))}
@@ -390,16 +423,29 @@ function withTab(href: string, tab: "investigation" | "stoep-report" | "listings
 }
 
 function InvestigationCard({
+  disputed,
   row,
   summary,
   onRemove,
 }: {
+  disputed: boolean;
   row: SavedRow;
   summary: InvestigationSummary;
   onRemove: (parcelId: string) => Promise<void>;
 }) {
   const title = savedTitle(row);
   const href = propertyHref(row);
+  const size =
+    row.parcel_id.startsWith("csg:") && !row.sizeTest
+      ? comparisonPlot(row, summary, title, href).area
+      : null;
+  const compact =
+    summary.source === "none" &&
+    row.projectionVersion == null &&
+    row.sizeSource === "csg" &&
+    row.sizeParcelId === row.parcel_id &&
+    !row.sizeTest;
+  const [expanded, setExpanded] = useState(false);
   const projection = summary;
   const erf = stringField(row, "erfNumber") ?? stringField(row, "erf");
   const portion = stringField(row, "portion");
@@ -416,7 +462,12 @@ function InvestigationCard({
   const remove = async (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    if (!window.confirm("Remove this saved property from My Investigations?")) return;
+    if (
+      !window.confirm(
+        "Remove this saved property and its saved investigation from My Properties? This cannot be undone.",
+      )
+    )
+      return;
     await onRemove(row.parcel_id);
   };
   const navigateAction = (event: MouseEvent<HTMLButtonElement>, target: string) => {
@@ -443,6 +494,7 @@ function InvestigationCard({
                 ) : (
                   <StatusChip tone="supported">Official parcel</StatusChip>
                 ))}
+              {disputed && <StatusChip tone="warning">Check size against map</StatusChip>}
               {summary.source === "cloud" && (
                 <StatusChip tone="neutral">Saved status synced</StatusChip>
               )}
@@ -450,12 +502,18 @@ function InvestigationCard({
                 <StatusChip tone="warning">Identity uncertain</StatusChip>
               )}
             </div>
-            <h2 className="mt-2 truncate text-lg font-semibold tracking-tight text-foreground">
+            <h2 className="mt-2 break-words text-lg font-semibold tracking-tight text-foreground">
               {title}
+              {!disputed && size !== null && (
+                <span className="ml-2 font-medium text-muted-foreground">
+                  · {size.toLocaleString("en-ZA")} m²
+                </span>
+              )}
             </h2>
             <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
-              {erf && <span>Erf {erf}</span>}
+              {erf && title !== `Erf ${erf}` && <span>Erf {erf}</span>}
               {portion && <span>Portion {portion}</span>}
+              {compact && row.town && row.town !== municipality && <span>{row.town}</span>}
               {municipality && <span>{municipality}</span>}
               {province && <span>{province}</span>}
             </div>
@@ -463,7 +521,10 @@ function InvestigationCard({
           <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
         </div>
 
-        <div className="mt-5 rounded-2xl border border-border bg-background/60 p-4">
+        <div
+          hidden={compact && !expanded}
+          className="mt-5 rounded-2xl border border-border bg-background/60 p-4"
+        >
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -491,72 +552,97 @@ function InvestigationCard({
         </div>
       </div>
 
-      <div className="mt-4 grid gap-2 sm:grid-cols-2">
-        <MiniStatus label="Identity" value={identityLabel(projection)} />
-        <MiniStatus
-          label="Market Evidence"
-          value={
-            summary.marketEvidenceStarted === true
-              ? "Started; open for details"
-              : summary.marketEvidenceStarted === false
-                ? "Not started"
-                : "Status unavailable"
-          }
-        />
-        <MiniStatus label="Strategy" value={strategyLabel(projection)} />
-        <MiniStatus label="Site Potential" value={sitePotentialLabel(projection)} />
-        <MiniStatus
-          label="Easy Erf Report"
-          value={
-            summary.reportStarted === true
-              ? "Opened"
-              : summary.reportStarted === false
-                ? "Not reviewed"
-                : "Status unavailable"
-          }
-        />
-        <MiniStatus
-          label="Last activity"
-          value={summary.lastActivityAt ? formatDate(summary.lastActivityAt) : "Status unavailable"}
-        />
-      </div>
+      {compact && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-2">
+          <button
+            type="button"
+            onClick={open}
+            className="inline-flex min-h-11 items-center gap-2 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground"
+          >
+            Investigate plot <ChevronRight className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            className="min-h-11 px-2 text-xs font-semibold text-muted-foreground"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? "Show less" : "More actions"}
+          </button>
+        </div>
+      )}
+      {(!compact || expanded) && (
+        <>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            <MiniStatus label="Identity" value={identityLabel(projection)} />
+            <MiniStatus
+              label="Market Evidence"
+              value={
+                summary.marketEvidenceStarted === true
+                  ? "Started; open for details"
+                  : summary.marketEvidenceStarted === false
+                    ? "Not started"
+                    : "Status unavailable"
+              }
+            />
+            <MiniStatus label="Strategy" value={strategyLabel(projection)} />
+            <MiniStatus label="Site Potential" value={sitePotentialLabel(projection)} />
+            <MiniStatus
+              label="Easy Erf Report"
+              value={
+                summary.reportStarted === true
+                  ? "Opened"
+                  : summary.reportStarted === false
+                    ? "Not reviewed"
+                    : "Status unavailable"
+              }
+            />
+            <MiniStatus
+              label="Last activity"
+              value={
+                summary.lastActivityAt ? formatDate(summary.lastActivityAt) : "Status unavailable"
+              }
+            />
+          </div>
 
-      <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-4">
-        <button
-          type="button"
-          onClick={(event) => navigateAction(event, withTab(href, "investigation"))}
-          className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
-        >
-          <PlayCircle className="h-3.5 w-3.5" />
-          {summary.started === true
-            ? "Continue Investigation"
-            : summary.started === false
-              ? "Start Investigation"
-              : "Start / Continue Investigation"}
-        </button>
-        <button
-          type="button"
-          onClick={(event) => navigateAction(event, withTab(href, "stoep-report"))}
-          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground hover:bg-muted"
-        >
-          <FileText className="h-3.5 w-3.5" /> Open Report
-        </button>
-        <button
-          type="button"
-          onClick={(event) => navigateAction(event, withTab(href, "listings"))}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-background px-4 py-2 text-xs font-semibold hover:bg-muted"
-        >
-          <Link2 className="h-3.5 w-3.5" /> Open Market evidence
-        </button>
-        <button
-          type="button"
-          onClick={remove}
-          className="ml-auto inline-flex items-center gap-1 rounded-full px-3 py-2 text-[11px] font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
-          aria-label={`Remove ${title}`}
-        >
-          <Trash2 className="h-3.5 w-3.5" /> Remove
-        </button>
-      </div>
+          <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-4">
+            <button
+              type="button"
+              onClick={(event) => navigateAction(event, withTab(href, "investigation"))}
+              className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+            >
+              <PlayCircle className="h-3.5 w-3.5" />
+              {summary.started === true
+                ? "Continue Investigation"
+                : summary.started === false
+                  ? "Start Investigation"
+                  : "Start / Continue Investigation"}
+            </button>
+            <button
+              type="button"
+              onClick={(event) => navigateAction(event, withTab(href, "stoep-report"))}
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground hover:bg-muted"
+            >
+              <FileText className="h-3.5 w-3.5" /> Open Report
+            </button>
+            <button
+              type="button"
+              onClick={(event) => navigateAction(event, withTab(href, "listings"))}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-background px-4 py-2 text-xs font-semibold hover:bg-muted"
+            >
+              <Link2 className="h-3.5 w-3.5" /> Open Market evidence
+            </button>
+            <button
+              type="button"
+              onClick={remove}
+              className="ml-auto inline-flex items-center gap-1 rounded-full px-3 py-2 text-[11px] font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label={`Remove ${title}`}
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Remove
+            </button>
+          </div>
+        </>
+      )}
     </article>
   );
 }
