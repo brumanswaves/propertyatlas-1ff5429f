@@ -427,6 +427,7 @@ export function MapCanvas({
     "csg-parcels": [],
     "kouga-zoning": [],
   });
+  const styleReadyRef = useRef(false);
   const currentStyleRef = useRef<MapStyleId | null>(null);
   const [ready, setReady] = useState(false);
   const [styleVersion, setStyleVersion] = useState(0);
@@ -530,15 +531,21 @@ export function MapCanvas({
       "bottom-right",
     );
     map.addControl(new mapboxgl.AttributionControl({ compact: true }), "bottom-left");
-    map.on("load", () => {
-      console.log("[ErfStoep] Map loaded");
-      map.resize();
+    // The basemap can wait on a single remote tile long after the style is usable.
+    // The style event is the point at which Mapbox accepts custom sources and layers.
+    const onStyleReady = () => {
+      if (mapRef.current !== map) return;
+      styleReadyRef.current = true;
       setReady(true);
+      setStyleVersion((v) => v + 1);
+    };
+    map.on("style.load", onStyleReady);
+    map.once("load", () => {
+      if (mapRef.current === map) map.resize();
     });
     map.on("error", (e) => {
       console.error("[ErfStoep] Map error:", e.error?.message ?? e);
     });
-    map.on("style.load", () => setStyleVersion((v) => v + 1));
 
     const canvas = map.getCanvas();
     const onContextLost = () => {
@@ -566,6 +573,8 @@ export function MapCanvas({
       addressSearchMarkerRef.current = null;
       searchHighlightMarkerRef.current?.remove();
       searchHighlightMarkerRef.current = null;
+      styleReadyRef.current = false;
+      map.off("style.load", onStyleReady);
       map.remove();
       mapRef.current = null;
       setReady(false);
@@ -579,6 +588,7 @@ export function MapCanvas({
     if (!map) return;
     if (currentStyleRef.current === mapStyle) return;
     currentStyleRef.current = mapStyle;
+    styleReadyRef.current = false;
     map.setStyle(STYLE_URLS[mapStyle]);
   }, [mapStyle]);
 
@@ -1204,8 +1214,8 @@ export function MapCanvas({
       });
     };
 
-    if (map.isStyleLoaded()) ensureSetup();
-    else map.once("style.load", ensureSetup);
+    // A style switch can leave tiles pending even after style.load has fired.
+    if (styleReadyRef.current) ensureSetup();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, styleVersion]);
 
@@ -1616,7 +1626,7 @@ export function MapCanvas({
 
     let cancelled = false;
     let timer: number | null = null;
-    let idleHandler: (() => void) | null = null;
+    let moveEndHandler: (() => void) | null = null;
     let attempts = 0;
     const maxAttempts = 14;
 
@@ -1652,13 +1662,13 @@ export function MapCanvas({
       timer = window.setTimeout(resolve, delay);
     };
 
-    const waitForIdle = () => {
-      if (idleHandler) map.off("idle", idleHandler);
-      idleHandler = () => {
-        idleHandler = null;
+    const waitForMoveEnd = () => {
+      if (moveEndHandler) map.off("moveend", moveEndHandler);
+      moveEndHandler = () => {
+        moveEndHandler = null;
         resolve();
       };
-      map.once("idle", idleHandler);
+      map.once("moveend", moveEndHandler);
     };
 
     const resolve = () => {
@@ -1666,7 +1676,7 @@ export function MapCanvas({
       attempts += 1;
 
       if (
-        !map.isStyleLoaded() ||
+        !styleReadyRef.current ||
         !officialReopenLayersReady(map, {
           id: searchHighlightOfficialParcel.id,
           fromSaved: false,
@@ -1677,7 +1687,7 @@ export function MapCanvas({
       }
 
       if (map.isMoving()) {
-        if (attempts < maxAttempts) waitForIdle();
+        if (attempts < maxAttempts) waitForMoveEnd();
         return;
       }
 
@@ -1710,7 +1720,7 @@ export function MapCanvas({
     return () => {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
-      if (idleHandler) map.off("idle", idleHandler);
+      if (moveEndHandler) map.off("moveend", moveEndHandler);
     };
   }, [
     clearOfficialSelectedFeature,
@@ -1733,7 +1743,7 @@ export function MapCanvas({
 
     let cancelled = false;
     let timer: number | null = null;
-    let idleHandler: (() => void) | null = null;
+    let moveEndHandler: (() => void) | null = null;
     let attempts = 0;
     const maxAttempts = 24;
     const requestKey = [
@@ -1750,27 +1760,27 @@ export function MapCanvas({
       timer = window.setTimeout(resolve, delay);
     };
 
-    const waitForIdle = () => {
-      if (idleHandler) map.off("idle", idleHandler);
-      idleHandler = () => {
-        idleHandler = null;
+    const waitForMoveEnd = () => {
+      if (moveEndHandler) map.off("moveend", moveEndHandler);
+      moveEndHandler = () => {
+        moveEndHandler = null;
         resolve();
       };
-      map.once("idle", idleHandler);
+      map.once("moveend", moveEndHandler);
     };
 
     const resolve = () => {
       if (cancelled) return;
       attempts += 1;
 
-      if (!map.isStyleLoaded() || !officialReopenLayersReady(map, officialReopenRequest)) {
+      if (!styleReadyRef.current || !officialReopenLayersReady(map, officialReopenRequest)) {
         if (attempts < maxAttempts) schedule(450);
         else onOfficialReopenStatus?.("not-found");
         return;
       }
 
       if (map.isMoving()) {
-        if (attempts < maxAttempts) waitForIdle();
+        if (attempts < maxAttempts) waitForMoveEnd();
         else onOfficialReopenStatus?.("not-found");
         return;
       }
@@ -1800,7 +1810,7 @@ export function MapCanvas({
     return () => {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
-      if (idleHandler) map.off("idle", idleHandler);
+      if (moveEndHandler) map.off("moveend", moveEndHandler);
     };
   }, [
     officialReopenRequest,
