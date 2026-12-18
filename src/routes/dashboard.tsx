@@ -20,11 +20,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
-import {
-  forgetComparisonWithPlot,
-  useSavedComparison,
-  needsSizeCheck,
-} from "@/lib/workbench/savedComparison";
+import { forgetComparisonWithPlot, needsSizeCheck } from "@/lib/workbench/savedComparison";
+import { useAccountComparison } from "@/lib/workbench/accountComparison";
 import { PlotComparison } from "@/components/account/PlotComparison";
 import { comparisonPlot } from "@/lib/workbench/compareSavedPlots";
 import { CustomerWorkspaceShell } from "@/components/account/CustomerWorkspaceShell";
@@ -107,7 +104,8 @@ function AccountDashboard({ userId }: { userId: string }) {
   // Hide the previous account's rows, counts and activity during the render
   // before effect cleanup runs, as well as while the next request is pending.
   const currentResponse = userId && response?.userId === userId ? response : null;
-  const comparison = useSavedComparison(currentResponse?.complete ? userId : null);
+  const account = useAccountComparison(currentResponse?.complete ? userId : null);
+  const comparison = account.saved;
   const saved = currentResponse?.saved ?? EMPTY_SAVED;
   const notes = currentResponse?.notes ?? EMPTY_NOTES;
   const loadingRows = !currentResponse;
@@ -214,6 +212,7 @@ function AccountDashboard({ userId }: { userId: string }) {
         ? { ...current, saved: current.saved.filter((row) => row.parcel_id !== parcelId) }
         : current,
     );
+    if (account.remote?.value.entries.some((entry) => entry.id === parcelId)) account.reload();
     if (!forgetComparisonWithPlot(userId, parcelId))
       toast.error("Plot removed. Could not clear this browser’s saved comparison.");
     else toast.success("Saved property removed");
@@ -239,6 +238,7 @@ function AccountDashboard({ userId }: { userId: string }) {
               ...comparable.map((p) => [p.id, p.createdAt]),
             ])}
             plots={comparable}
+            account={account}
             owner={currentResponse.complete ? userId : undefined}
           />
         )}

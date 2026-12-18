@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import { askingPrice, type ComparePlot } from "./compareSavedPlots";
 import { browserScopedParcelKey, type BrowserStorage } from "./erfWorkspaceState";
 
-// A local buyer preference only. Never persist areas, status, documents or links.
+// Local copy from the original device-only feature. Never persist areas, status, documents or links.
 // Match the bookmark's creation time too, so removing and re-saving the same
 // parcel can't quietly reconnect an old price to a different investigation.
 type Entry = { id: string; createdAt: string; price: number | null; checkSize?: true };
@@ -13,7 +13,7 @@ function key(owner: string) {
   return browserScopedParcelKey("comparison.v1", "pair", owner);
 }
 
-function validEntry(entry: Entry) {
+export function validEntry(entry: Entry) {
   return (
     entry &&
     typeof entry.id === "string" &&
@@ -177,4 +177,32 @@ export function flagSizeCheck(
   if (entry.checkSize) return true;
   entry.checkSize = true;
   return writeComparison(owner, saved, storage);
+}
+
+// Keep a newly detected map discrepancy even on browser Back. The plot
+// screen never writes to the account just because a user viewed it.
+function warningKey(owner: string, id: string, createdAt: string) {
+  return browserScopedParcelKey("comparison.warning.v1", JSON.stringify([id, createdAt]), owner);
+}
+export function rememberWarning(owner: string, id: string, createdAt: string) {
+  try {
+    const name = warningKey(owner, id, createdAt);
+    window.localStorage.setItem(name, "1");
+    return window.localStorage.getItem(name) === "1";
+  } catch {
+    return false;
+  }
+}
+export function withWarnings(saved: SavedComparison) {
+  const result = structuredClone(saved);
+  for (const entry of result.entries) {
+    try {
+      if (window.localStorage.getItem(warningKey(saved.owner, entry.id, entry.createdAt)) === "1")
+        entry.checkSize = true;
+    } catch {
+      // Unable to check for previously reported conflicts.
+      entry.checkSize = true;
+    }
+  }
+  return result;
 }

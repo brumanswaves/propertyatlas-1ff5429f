@@ -9,18 +9,20 @@ import {
 
 import {
   readComparison,
-  useSavedComparison,
   writeComparison,
   makeComparison,
   matchComparison,
   needsSizeCheck,
 } from "@/lib/workbench/savedComparison";
 
+import { ComparisonConflict, type ComparisonAccount } from "@/lib/workbench/accountComparison";
 export function PlotComparison({
+  account,
   owner,
   plots,
   onOpen,
 }: {
+  account: ComparisonAccount;
   owner?: string;
   plots: ComparePlot[];
   onOpen?: (plot: ComparePlot) => void;
@@ -29,7 +31,9 @@ export function PlotComparison({
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<string[]>([]);
   const [prices, setPrices] = useState<Record<string, string>>({});
-  const saved = useSavedComparison(owner);
+  const { saved, remote, status } = account;
+  const busy = status === "saving";
+  const [uncertain, setUncertain] = useState(false);
   const expected = useRef(saved);
   const active = selection.map((id) => {
     const plot = plots.find((p) => p.id === id);
@@ -52,7 +56,11 @@ export function PlotComparison({
     [saved, owner, plots],
   );
   const current = pair && owner ? makeComparison(owner, pair, prices, saved) : null;
+  const newWarning =
+    !!remote &&
+    saved?.entries.some((entry, i) => entry.checkSize && !remote.value.entries[i].checkSize);
   const unchanged =
+    !newWarning &&
     !!current &&
     !!restore &&
     current.entries.every(
@@ -72,8 +80,15 @@ export function PlotComparison({
     dialog.current?.showModal();
   }, [plots, restore, saved]);
   const requested = useRef(false);
+  const opening = useRef(false);
   useEffect(() => {
-    if (requested.current || !owner || window.location.hash !== "#comparison") return;
+    if (status === "ready" && opening.current) {
+      opening.current = false;
+      start();
+      return;
+    }
+    if (status !== "ready" || requested.current || !owner || window.location.hash !== "#comparison")
+      return;
     requested.current = true;
     window.history.replaceState(
       window.history.state,
@@ -82,31 +97,87 @@ export function PlotComparison({
     );
     if (restore) start();
     else setUnavailable(true);
-  }, [owner, restore, start]);
+  }, [owner, restore, start, status]);
   useEffect(() => {
-    if (dialog.current?.open && JSON.stringify(saved) !== JSON.stringify(expected.current)) {
+    if (
+      !busy &&
+      !uncertain &&
+      dialog.current?.open &&
+      JSON.stringify(saved) !== JSON.stringify(expected.current)
+    ) {
       dialog.current.close();
       setUnavailable(true);
     }
-  }, [saved]);
-  function persist(next: typeof saved) {
-    if (owner && JSON.stringify(readComparison(owner)) !== JSON.stringify(saved)) {
-      setFailure("This comparison changed in another tab. Reload My Properties before saving.");
-      return;
-    }
-    if (!owner || !writeComparison(owner, next)) {
-      setFailure(
-        next
-          ? "Could not save on this browser. Prices are still on screen."
-          : "Could not clear the saved comparison on this browser.",
-      );
+  }, [saved, busy, uncertain]);
+  async function persist(next: typeof saved) {
+    if (!owner || status !== "ready" || uncertain) return;
+    if (!remote && JSON.stringify(readComparison(owner)) !== JSON.stringify(saved)) {
+      setFailure("This device’s comparison changed. Reload My Properties before saving.");
       return;
     }
     setFailure("");
-    expected.current = next;
-    setUnavailable(false);
-    if (!next) setPrices({});
+    if (!next && !remote) {
+      expected.current = null;
+      if (!writeComparison(owner, null)) {
+        expected.current = saved;
+        setFailure("Could not forget this device’s comparison.");
+        return;
+      }
+      setPrices({});
+      return;
+    }
+    try {
+      expected.current = next;
+      await account.persist(next);
+      setUnavailable(false);
+      if (!next) {
+        dialog.current?.close();
+        setPrices({});
+      }
+    } catch (error) {
+      expected.current = saved;
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setUncertain(true);
+      setFailure(
+        error instanceof ComparisonConflict
+          ? "Your saved plots or comparison changed elsewhere. Nothing was overwritten. Reload to see the latest version."
+          : "Could not confirm the account change. Reload to check what was saved before trying again.",
+      );
+    }
   }
+  const failureNotice = failure && (
+    <div role="alert" className="mt-2 text-sm text-red-800">
+      {failure}
+      {uncertain && (
+        <button
+          type="button"
+          className="block min-h-11 font-semibold underline"
+          onClick={() => window.location.reload()}
+        >
+          Reload and discard unsaved edits
+        </button>
+      )}
+    </div>
+  );
+  if (status === "loading")
+    return (
+      <p role="status" className="mt-4 text-sm">
+        Checking your account for a saved comparison…
+      </p>
+    );
+  if (status === "failed")
+    return (
+      <div role="alert" className="mt-4 rounded-xl bg-amber-50 p-4 text-sm">
+        Could not load your account comparison. Your saved plots are still available.
+        <button
+          type="button"
+          className="block min-h-11 font-bold underline"
+          onClick={account.reload}
+        >
+          Retry comparison
+        </button>
+      </div>
+    );
   const notice =
     owner && saved && !restore ? (
       <div
@@ -118,15 +189,16 @@ export function PlotComparison({
         <button
           type="button"
           className="block min-h-11 text-xs font-bold underline"
-          onClick={() => persist(null)}
+          disabled={busy || uncertain}
+          onClick={() => void persist(null)}
         >
-          Forget comparison
+          {remote ? "Forget account comparison" : "Forget device comparison"}
         </button>
-        {failure && <p role="alert">{failure}</p>}
+        {failureNotice}
       </div>
     ) : unavailable ? (
       <p role="status" className="mt-3 text-sm">
-        The saved comparison changed or is unavailable on this device.
+        Your saved comparison changed or is no longer available.
       </p>
     ) : null;
   if (!plots.length) return notice;
@@ -161,9 +233,19 @@ export function PlotComparison({
   }
   return (
     <>
+      {!open && uncertain && (!saved || restore) && failureNotice}
       <button
+        disabled={busy || uncertain}
         type="button"
-        onClick={start}
+        onClick={() => {
+          if (!owner) {
+            start();
+            return;
+          }
+          // Another device may have edited the pair while this list stayed open.
+          opening.current = true;
+          account.reload();
+        }}
         className="mt-4 flex min-h-12 w-full items-center justify-between gap-3 rounded-2xl bg-[#102839] px-4 py-3 text-left text-white shadow-sm hover:bg-[#16415a] sm:max-w-md"
       >
         <Columns2 className="size-5 text-[#ff974c]" />
@@ -171,7 +253,7 @@ export function PlotComparison({
           Compare plots
           {restore && (
             <small className="block truncate text-xs font-normal text-teal-100">
-              Saved here ·{" "}
+              {remote ? "Account" : "This device"} ·{" "}
               {restore.ids.map((id) => plots.find((p) => p.id === id)?.title).join(" / ")}
             </small>
           )}
@@ -183,11 +265,14 @@ export function PlotComparison({
       <dialog
         ref={dialog}
         aria-label="Compare plots"
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
         onClose={() => {
           setOpen(false);
           setPrices({});
           setSelection([]);
-          setFailure("");
+          if (!uncertain) setFailure("");
         }}
         className="fixed inset-0 m-auto h-dvh max-h-dvh w-full max-w-2xl overflow-hidden bg-white p-0 text-[#112739] shadow-2xl backdrop:bg-slate-950/60 sm:h-[min(92dvh,55rem)] sm:rounded-3xl"
       >
@@ -203,6 +288,7 @@ export function PlotComparison({
                 </div>
                 <button
                   type="button"
+                  disabled={busy}
                   aria-label="Close comparison"
                   onClick={() => dialog.current?.close()}
                   className="grid size-11 place-items-center rounded-full bg-white/10 hover:bg-white/20"
@@ -227,6 +313,7 @@ export function PlotComparison({
                     <span className="min-w-0 flex-1 truncate text-sm font-bold">{plot.title}</span>
                     <ChevronDown size={15} />
                     <select
+                      disabled={busy}
                       aria-label={"Choose plot " + (i ? "B" : "A")}
                       value={plot.id}
                       className="absolute inset-0 size-full cursor-pointer opacity-0"
@@ -292,6 +379,7 @@ export function PlotComparison({
                     <label className="flex min-h-11 items-center rounded-lg border border-slate-300 bg-slate-50 px-2 focus-within:ring-2 focus-within:ring-teal-700">
                       <span className="text-sm text-slate-500">R</span>
                       <input
+                        disabled={busy}
                         aria-label={"Asking price for plot " + (i ? "B" : "A")}
                         aria-invalid={values.figures[i].invalid}
                         inputMode="numeric"
@@ -359,39 +447,48 @@ export function PlotComparison({
                       <button
                         type="button"
                         className="inline-flex min-h-11 items-center gap-2 rounded-full bg-teal-800 px-4 text-xs font-bold text-white disabled:bg-slate-100 disabled:text-slate-700"
-                        disabled={!current || unchanged}
-                        onClick={() => persist(current)}
+                        disabled={busy || uncertain || !current || (!!remote && unchanged)}
+                        onClick={() => void persist(current)}
                       >
-                        {unchanged
-                          ? "Saved on this device"
-                          : saved
-                            ? "Update comparison"
-                            : "Save comparison"}
+                        {busy
+                          ? "Saving…"
+                          : uncertain
+                            ? "Check account"
+                            : remote
+                              ? unchanged
+                                ? "Saved to account"
+                                : "Update comparison"
+                              : "Save to account"}
                       </button>
                       {saved && (
                         <button
                           type="button"
+                          disabled={busy || uncertain}
                           className="min-h-11 text-xs font-semibold text-slate-600 underline underline-offset-2"
-                          onClick={() => persist(null)}
+                          onClick={() => void persist(null)}
                         >
-                          Forget comparison
+                          {remote ? "Forget account comparison" : "Forget device comparison"}
                         </button>
                       )}
                     </div>
                     <p role="status" className="mt-1 text-xs leading-5 text-slate-600">
-                      {unchanged
-                        ? "This pair and your asking prices are saved on this browser. Forgetting them keeps both plots."
-                        : !pair.every((p) => p.createdAt)
-                          ? "One plot is missing a save date. You can compare it for this visit only."
-                          : saved
-                            ? "Updating replaces the saved pair and prices in this browser. Unsaved changes clear on close."
-                            : "Save one pair and your asking prices in this browser. Unsaved prices clear on close."}
+                      {busy
+                        ? "Waiting for your account…"
+                        : uncertain
+                          ? "Keep a copy of any unsaved prices before reloading."
+                          : !pair.every((p) => p.createdAt)
+                            ? "Missing save date. You can compare these plots for this visit only."
+                            : newWarning
+                              ? "A size warning was found here. Update the comparison to save it across devices."
+                              : remote
+                                ? unchanged
+                                  ? "Reopen this pair and prices on any device signed in to your account. Forgetting the comparison keeps both plots."
+                                  : "Updating replaces the pair and prices on all your devices. Unsaved edits clear on close."
+                                : saved
+                                  ? "Save this device’s comparison to your account to open it elsewhere."
+                                  : "Save one pair and both optional prices to your account. Unsaved edits clear on close."}
                     </p>
-                    {failure && (
-                      <p role="alert" className="mt-1 text-sm text-red-800">
-                        {failure}
-                      </p>
-                    )}
+                    {failureNotice}
                   </div>
                 )}
                 <p className="mb-3 text-xs leading-5 text-slate-600">
@@ -416,15 +513,18 @@ export function PlotComparison({
                 {pair.map((plot, i) => (
                   <a
                     key={plot.id}
-                    href={plot.href}
+                    href={busy ? undefined : plot.href}
+                    aria-disabled={busy}
                     onClick={
-                      onOpen
-                        ? (e) => {
-                            e.preventDefault();
-                            dialog.current?.close();
-                            onOpen(plot);
-                          }
-                        : undefined
+                      busy
+                        ? undefined
+                        : onOpen
+                          ? (e) => {
+                              e.preventDefault();
+                              dialog.current?.close();
+                              onOpen(plot);
+                            }
+                          : undefined
                     }
                     className="flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-full bg-[#102839] px-1 text-xs font-semibold text-white hover:bg-[#17475b] sm:text-sm"
                   >

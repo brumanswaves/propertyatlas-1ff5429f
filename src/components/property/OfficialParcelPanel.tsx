@@ -12,8 +12,9 @@ import { recordAutomaticWorkspaceEntry } from "@/lib/workbench/workspaceEntryHyd
 import {
   flagSizeCheck,
   forgetComparisonWithPlot,
-  useSavedComparison,
+  rememberWarning,
 } from "@/lib/workbench/savedComparison";
+import { useAccountComparison } from "@/lib/workbench/accountComparison";
 import { areaDisagreement, savedPlotArea } from "@/lib/workbench/compareSavedPlots";
 import { SAVED_PLOT_CHECK_SELECT, validateDashboardRows } from "@/lib/workbench/dashboardMetadata";
 import {
@@ -1787,8 +1788,13 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
   ]);
   const parcelId = buildSelectedOfficialParcelId(selection);
   const saved = bookmark?.owner === userId && bookmark?.id === parcelId;
-  const comparison = useSavedComparison(userId);
+  const {
+    saved: comparison,
+    remote,
+    status: comparisonStatus,
+  } = useAccountComparison(saved && bookmark?.createdAt ? userId : null);
   const inComparison =
+    comparisonStatus === "ready" &&
     saved &&
     bookmark?.createdAt &&
     comparison?.entries.find(
@@ -2108,11 +2114,11 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
       savedSizeWarning &&
       inComparison &&
       !inComparison.checkSize &&
-      !flagSizeCheck(userId, parcelId, inComparison.createdAt)
+      !(remote ? rememberWarning : flagSizeCheck)(userId, parcelId, inComparison.createdAt)
     ) {
       toast.error("Could not keep the size warning on this browser. Check the survey diagram.");
     }
-  }, [userId, parcelId, savedSizeWarning, inComparison]);
+  }, [userId, parcelId, savedSizeWarning, inComparison, remote]);
   const selectedErfGoogleMapsUrl = googleMapsCoordinateUrl(normalizedParcel.coordinates);
 
   async function preparePaidInvestigation() {
@@ -2989,7 +2995,10 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
             className="min-h-11 w-full rounded-xl bg-teal-50 px-3 text-sm font-semibold text-teal-900 hover:bg-teal-100"
             onClick={() => {
               if (!canLeaveProperty() || !userId || !bookmark?.createdAt) return;
-              if (savedSizeWarning && !flagSizeCheck(userId, parcelId, bookmark.createdAt)) {
+              if (
+                savedSizeWarning &&
+                !(remote ? rememberWarning : flagSizeCheck)(userId, parcelId, bookmark.createdAt)
+              ) {
                 toast.error(
                   "Could not attach the size warning. Reopen My Properties and check the saved pair.",
                 );
