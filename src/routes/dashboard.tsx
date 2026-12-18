@@ -230,7 +230,7 @@ function AccountDashboard({ userId }: { userId: string }) {
           </p>
         </div>
 
-        {currentResponse && !currentResponse.failed && (
+        {currentResponse && !currentResponse.failed ? (
           <PlotComparison
             key={JSON.stringify([
               currentResponse.complete,
@@ -238,9 +238,15 @@ function AccountDashboard({ userId }: { userId: string }) {
               ...comparable.map((p) => [p.id, p.createdAt]),
             ])}
             plots={comparable}
+            savedCount={rows.length}
             account={account}
             owner={currentResponse.complete ? userId : undefined}
           />
+        ) : (
+          <p className="mt-4 text-sm">
+            <strong>Compare plots</strong> ·{" "}
+            {loadingRows ? "Loading saved plots…" : "Try loading your saved plots again below."}
+          </p>
         )}
         <div className="order-last mt-6 grid grid-cols-2 gap-3 md:order-none lg:grid-cols-4">
           <KpiCard

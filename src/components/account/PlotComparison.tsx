@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Columns2, ChevronDown, MapPin, X } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import {
   areaText,
   compareFigures,
@@ -20,11 +21,13 @@ export function PlotComparison({
   account,
   owner,
   plots,
+  savedCount,
   onOpen,
 }: {
   account: ComparisonAccount;
   owner?: string;
   plots: ComparePlot[];
+  savedCount: number;
   onOpen?: (plot: ComparePlot) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -162,12 +165,13 @@ export function PlotComparison({
   if (status === "loading")
     return (
       <p role="status" className="mt-4 text-sm">
-        Checking your account for a saved comparison…
+        <strong>Compare plots</strong> · Checking your account…
       </p>
     );
   if (status === "failed")
     return (
       <div role="alert" className="mt-4 rounded-xl bg-amber-50 p-4 text-sm">
+        <strong className="mb-1 block">Compare plots</strong>
         Could not load your account comparison. Your saved plots are still available.
         <button
           type="button"
@@ -201,14 +205,33 @@ export function PlotComparison({
         Your saved comparison changed or is no longer available.
       </p>
     ) : null;
-  if (!plots.length) return notice;
-  if (plots.length === 1)
+  if (plots.length < 2)
     return (
       <>
         {notice}
-        <p className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-white p-4 text-sm">
-          Save another plot to compare it with <b>{plots[0].title}</b> here.
-        </p>
+        <div className="mt-4 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-border sm:max-w-md">
+          <Link
+            to="/"
+            aria-describedby="compare-map-hint"
+            className="flex min-h-12 items-center gap-3 bg-[#102839] px-4 py-3 text-white hover:bg-[#16415a]"
+          >
+            <Columns2 className="size-5 text-[#ff974c]" />
+            <span className="flex-1 font-semibold">Compare plots</span>
+            <span className="text-xs text-white/90">Open map</span>
+            <ArrowRight size={17} />
+          </Link>
+          <p
+            id="compare-map-hint"
+            className="px-4 py-3 text-sm text-slate-700 [overflow-wrap:anywhere]"
+          >
+            <strong>{plots.length} of 2 ready. </strong>
+            {plots.length === 1
+              ? `Save one more plot to compare with ${plots[0].title}. `
+              : "Save two plots to compare their sizes and asking prices. "}
+            {savedCount > plots.length && "Only mapped, non-test parcels count. "}
+            Tap a plot on the satellite map and choose <b>Save plot</b>.
+          </p>
+        </div>
       </>
     );
   const values = pair ? compareFigures(pair[0], pair[1], prices) : null;
@@ -258,7 +281,7 @@ export function PlotComparison({
             </small>
           )}
         </span>
-        <span className="text-xs text-white/80">{plots.length} saved</span>
+        <span className="text-xs text-white/80">{plots.length} ready</span>
         <ArrowRight size={17} />
       </button>
       {notice}
