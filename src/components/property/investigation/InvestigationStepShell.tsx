@@ -36,21 +36,30 @@ export function InvestigationStepShell({
         </div>
         <p className="mt-1 max-w-3xl text-sm leading-6">{step.description}</p>
         {skippable && (
-          <div className="mt-1 flex flex-wrap items-center gap-x-3">
-            <button
-              type="button"
-              onClick={() => onSkipStep(step.id)}
-              className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-teal-900 underline underline-offset-4"
-            >
-              <SkipForward className="size-4" /> Skip for now
-            </button>
-            <p className="text-xs text-slate-700">
-              Skipped checks stay open. Revisit them in View all steps.
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={() => onSkipStep(step.id)}
+            className="mt-1 min-h-11 text-left text-sm font-semibold text-teal-900 underline underline-offset-4"
+          >
+            I don’t have this yet · Leave open
+          </button>
         )}
       </div>
       <div className="mt-4">{children}</div>
+      {skippable && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 border-t pt-2">
+          <button
+            type="button"
+            onClick={() => onSkipStep(step.id)}
+            className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-teal-900 underline underline-offset-4"
+          >
+            <SkipForward className="size-4" /> Skip for now
+          </button>
+          <p className="text-xs text-slate-700">
+            This stays open in your report. Return using View all steps.
+          </p>
+        </div>
+      )}
       {previous && (
         <button
           type="button"

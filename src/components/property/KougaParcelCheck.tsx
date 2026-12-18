@@ -3,7 +3,13 @@ import { useState } from "react";
 import { Landmark, Check, Copy } from "lucide-react";
 import { extentDiffers } from "@/lib/providers/kougaParcelCheck";
 import type { useKougaCheck } from "./useKougaCheck";
-export function KougaSection({ check }: { check: ReturnType<typeof useKougaCheck> }) {
+export function KougaSection({
+  check,
+  actionLabel,
+}: {
+  check: ReturnType<typeof useKougaCheck>;
+  actionLabel?: string;
+}) {
   const { status, codes, targets, leads } = check;
   if (!codes.length) return null;
   return (
@@ -23,7 +29,7 @@ export function KougaSection({ check }: { check: ReturnType<typeof useKougaCheck
               ? "Checking…"
               : status === "failed"
                 ? "Retry Kouga check"
-                : "Check Kouga records"}
+                : (actionLabel ?? "Check Kouga records")}
           </button>
         )}
       </div>

@@ -55,7 +55,7 @@ function uniqueCandidates(candidates: Array<AddressCandidate | null>) {
 
 function buildParcelAddressSuggestion(parcel: NormalizedOfficialParcel): AddressCandidate | null {
   const field = parcel.knownFields.find((item) => {
-    const addressLike = /address|display title/i.test(item.label);
+    const addressLike = /address/i.test(item.label) && !/^\s*erf\s+\d+\b/i.test(item.value ?? "");
     const userManaged = /user|market/i.test(`${item.label} ${item.source}`);
     return addressLike && !userManaged && Boolean(item.value?.trim());
   });
@@ -129,7 +129,19 @@ export function AddAddressStep({
     () => uniqueCandidates([officialSuggestion, ...mapSuggestions]),
     [mapSuggestions, officialSuggestion],
   );
-  const mapsUrl = googleMapsPointUrl(parcel.coordinates ?? null);
+  const point = parcel.coordinates;
+  const pin =
+    point &&
+    Number.isFinite(point.lat) &&
+    Math.abs(point.lat) <= 90 &&
+    Number.isFinite(point.lng) &&
+    Math.abs(point.lng) <= 180
+      ? point
+      : null;
+  const mapsUrl = pin && googleMapsPointUrl(pin);
+  const osmUrl =
+    pin &&
+    `https://www.openstreetmap.org/?mlat=${pin.lat}&mlon=${pin.lng}#map=19/${pin.lat}/${pin.lng}`;
 
   function applySuggestion(candidate: AddressCandidate) {
     setTypedQuery("");
@@ -237,34 +249,19 @@ export function AddAddressStep({
 
   return (
     <div className="space-y-4">
-      <section className="rounded-[1.25rem] border border-[#0D1B2A]/10 bg-[#F8FAFC] p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">
-              Working address
-            </div>
-            <h4 className="mt-1 text-lg font-semibold tracking-tight text-[#0D1B2A]">
-              Add the address people use to find this erf
-            </h4>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-[#0D1B2A]/66">
-              This helps with maps, listings and local research. It stays separate from the official
-              erf number, LPI and parcel identity.
-            </p>
-          </div>
-          {savedAddress && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Address saved
-            </span>
-          )}
-        </div>
-      </section>
-
+      {savedAddress && (
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          Working address saved
+        </span>
+      )}
       {streets.length > 0 ? (
         <section className="space-y-2 rounded-xl border border-teal-800/20 bg-teal-50/60 p-3 text-sm">
           <h4 className="font-bold">Street suggestions from Kouga</h4>
           <p>
-            {streets.length > 1 ? "Several streets match. Confirm the entrance first. " : ""}
+            {streets.length > 1
+              ? "More than one address matches this erf. Confirm which entrance you use. "
+              : ""}
             Check against a rates bill or the listing. This fills in the street only.
           </p>
           {streets.map((street) => (
@@ -288,9 +285,97 @@ export function AddAddressStep({
           ))}
         </section>
       ) : (
-        municipalCheck && <KougaSection check={municipalCheck} />
+        municipalCheck && <KougaSection check={municipalCheck} actionLabel="Find address by erf" />
       )}
 
+      {(pin || officialSuggestion) && (
+        <details className="rounded-[1.25rem] border border-dashed border-[#0D1B2A]/14 bg-[#F8FAFC] p-4">
+          <summary className="cursor-pointer text-sm font-semibold">
+            {officialSuggestion
+              ? "Check another address suggestion"
+              : "Check the plot on another map"}
+          </summary>
+          <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0D1B2A]">
+                <Sparkles className="h-4 w-4 text-[#FF6A00]" />
+                Address suggestions
+              </div>
+              <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/62">
+                These tools send the plot pin to a map service. A pin can land near the wrong house.
+                Compare the street and entrance before saving.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={resolving || !pin}
+                onClick={() => void findMapSuggestions()}
+                className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-4 py-2 text-xs font-semibold text-[#0D1B2A] transition hover:border-[#FF6A00]/35 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {resolving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <MapPin className="h-3.5 w-3.5" />
+                )}
+                Find from map
+              </button>
+              {osmUrl && (
+                <a
+                  href={osmUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-full border bg-white px-4 text-xs font-semibold"
+                >
+                  View on OpenStreetMap <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+              {mapsUrl && (
+                <a
+                  href={mapsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-4 py-2 text-xs font-semibold text-[#0D1B2A] transition hover:border-[#FF6A00]/35"
+                >
+                  Open Google Maps
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </div>
+          </div>
+
+          {suggestions.length ? (
+            <div className="mt-3 grid gap-2">
+              {suggestions.map((candidate) => (
+                <button
+                  key={candidate.id}
+                  type="button"
+                  onClick={() => applySuggestion(candidate)}
+                  className="min-w-0 rounded-xl border border-[#0D1B2A]/10 bg-white p-3 text-left transition hover:border-[#FF6A00]/35 hover:bg-[#fffaf4]"
+                >
+                  <span className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[#64748B]">
+                    {sourceLabel(candidate.source)} · {candidate.confidence}
+                  </span>
+                  <span className="mt-1 block break-words text-sm font-semibold text-[#0D1B2A]">
+                    {candidate.formattedAddress}
+                  </span>
+                  <span className="mt-1 block break-words text-xs leading-5 text-[#0D1B2A]/60">
+                    {candidate.reason}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {mapSuggestionError ? (
+            <p
+              role="status"
+              className="mt-3 rounded-xl border border-amber-300/45 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950"
+            >
+              {mapSuggestionError}
+            </p>
+          ) : null}
+        </details>
+      )}
       <section className="rounded-[1.25rem] border border-[#0D1B2A]/10 bg-white p-4">
         <div className="grid gap-4 md:grid-cols-2">
           <label className="min-w-0 md:col-span-2">
@@ -301,7 +386,7 @@ export function AddAddressStep({
               value={streetAddress}
               onChange={(event) => {
                 setStreetAddress(event.target.value);
-                setTypedQuery(event.target.value);
+                setTypedQuery("");
               }}
               autoComplete="off"
               role="combobox"
@@ -310,6 +395,20 @@ export function AddAddressStep({
               placeholder="Example: 12 Majorca Crescent, or vacant erf off Majorca Crescent"
               className="mt-1.5 min-h-11 w-full rounded-xl border border-[#0D1B2A]/12 bg-white px-3 py-2 text-sm text-[#0D1B2A] outline-none transition focus:border-[#FF6A00]/55 focus:ring-2 focus:ring-[#FF6A00]/10"
             />
+          </label>
+          {pin &&
+            streetAddress.trim().length >= 3 &&
+            !typedQuery &&
+            !streets.includes(streetAddress) && (
+              <button
+                type="button"
+                onClick={() => setTypedQuery(streetAddress.trim())}
+                className="min-h-11 text-left text-sm font-semibold text-teal-800 underline md:col-span-2"
+              >
+                Search the map for this address
+              </button>
+            )}
+          <div className="empty:hidden md:col-span-2">
             {typedQuery.trim().length >= 3 && (
               <div className="mt-2">
                 {typedSuggestionsLoading && typedSuggestions.length === 0 ? (
@@ -350,7 +449,7 @@ export function AddAddressStep({
                 ) : null}
               </div>
             )}
-          </label>
+          </div>
           <label className="min-w-0">
             <span className="text-xs font-semibold text-[#0D1B2A]">Suburb or local area</span>
             <input
@@ -386,84 +485,6 @@ export function AddAddressStep({
             />
           </label>
         </div>
-      </section>
-
-      <section className="rounded-[1.25rem] border border-dashed border-[#0D1B2A]/14 bg-[#F8FAFC] p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0D1B2A]">
-              <Sparkles className="h-4 w-4 text-[#FF6A00]" />
-              Address suggestions
-            </div>
-            <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/62">
-              Suggestions are hints only. Easy Erf never promotes a map guess into official property
-              data without your confirmation.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={resolving}
-              onClick={() => void findMapSuggestions()}
-              className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-4 py-2 text-xs font-semibold text-[#0D1B2A] transition hover:border-[#FF6A00]/35 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {resolving ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <MapPin className="h-3.5 w-3.5" />
-              )}
-              Find from map
-            </button>
-            {mapsUrl && (
-              <a
-                href={mapsUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-4 py-2 text-xs font-semibold text-[#0D1B2A] transition hover:border-[#FF6A00]/35"
-              >
-                Open Google Maps
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            )}
-          </div>
-        </div>
-
-        {suggestions.length ? (
-          <div className="mt-3 grid gap-2">
-            {suggestions.map((candidate) => (
-              <button
-                key={candidate.id}
-                type="button"
-                onClick={() => applySuggestion(candidate)}
-                className="min-w-0 rounded-xl border border-[#0D1B2A]/10 bg-white p-3 text-left transition hover:border-[#FF6A00]/35 hover:bg-[#fffaf4]"
-              >
-                <span className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[#64748B]">
-                  {sourceLabel(candidate.source)} · {candidate.confidence}
-                </span>
-                <span className="mt-1 block break-words text-sm font-semibold text-[#0D1B2A]">
-                  {candidate.formattedAddress}
-                </span>
-                <span className="mt-1 block break-words text-xs leading-5 text-[#0D1B2A]/60">
-                  {candidate.reason}
-                </span>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="mt-3 text-sm text-[#0D1B2A]/58">
-            {streets.length
-              ? "See the Kouga suggestions above or search the map."
-              : "No other address suggestion is available yet. Enter the working address manually or use the map."}
-          </p>
-        )}
-        {mapSuggestionError ? (
-          <p
-            role="status"
-            className="mt-3 rounded-xl border border-amber-300/45 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950"
-          >
-            {mapSuggestionError}
-          </p>
-        ) : null}
       </section>
 
       <div className="flex justify-end">

@@ -257,13 +257,11 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
             <h4 className="mt-1 text-lg font-semibold tracking-tight text-[#0D1B2A]">
               {vault.investigationOrderId
                 ? "Obtain and review the included property report"
-                : "Buy the property report, then upload the PDF here"}
+                : "Check who owns the plot and what limits its use"}
             </h4>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-[#0D1B2A]/66">
-              The fastest practical route is usually a Lightstone or WinDeed report. Easy Erf can
-              use a readable report that matches automatically or is explicitly attached by you to
-              continue, while an actual title deed remains the stronger source for deed conditions,
-              servitudes and restrictions.
+              Ask the seller for the title deed. Check for restrictions and servitudes, such as a
+              neighbour’s right of way. Only upload a file you have permission to use.
             </p>
           </div>
           <span
@@ -304,14 +302,13 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
           </p>
         </section>
       ) : (
-        <section className="rounded-[1.25rem] border border-[#FF6A00]/18 bg-[#fff8ec] p-4">
-          <h4 className="text-base font-semibold text-[#0D1B2A]">
-            One of the most important upgrades to your Easy Erf investigation
-          </h4>
-          <p className="mt-2 text-sm leading-6 text-[#0D1B2A]/68">
-            Free public data helps Easy Erf identify the land. A paid property report adds deeds,
-            transaction and market context that can materially change a buying or development
-            decision.
+        <details className="rounded-xl border bg-slate-50 p-3">
+          <summary className="min-h-10 cursor-pointer text-sm font-semibold">
+            Where can I get a property report?
+          </summary>
+          <p className="mt-2 text-sm">
+            These optional reports cost extra. Check the erf, portion and location before ordering.
+            You can skip this check and return later.
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <a
@@ -330,60 +327,18 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
             >
               Buy from WinDeed <ExternalLink className="h-3.5 w-3.5" />
             </a>
-            <button
-              type="button"
-              onClick={onOpenPaidReports}
-              className="inline-flex min-h-10 items-center rounded-full bg-[#FF6A00] px-4 py-2 text-xs font-semibold text-white"
-            >
-              Already have one? Upload your PDF
-            </button>
           </div>
           <p className="mt-2 text-xs leading-5 text-[#0D1B2A]/62">
             Payment happens on the provider's website. Easy Erf does not process it or claim a
             referral relationship.
           </p>
-          <h5 className="mt-4 text-sm font-semibold text-[#0D1B2A]">How to get the information</h5>
-          <ol className="mt-3 grid gap-3 md:grid-cols-3">
-            {[
-              {
-                title: "Open Paid Reports",
-                body: "Go directly to the Reports workspace for this selected erf.",
-              },
-              {
-                title: "Buy the correct report",
-                body: "Choose Lightstone or WinDeed and verify the erf, portion and location before paying.",
-              },
-              {
-                title: "Download and upload",
-                body: "Download the provider PDF, return to this page and upload it below.",
-              },
-            ].map((step, index) => (
-              <li key={step.title} className="rounded-xl border border-[#0D1B2A]/8 bg-white p-4">
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#0D1B2A]">
-                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#FF6A00]/12 text-[11px] font-bold text-[#FF6A00]">
-                    {index + 1}
-                  </span>
-                  {step.title}
-                </div>
-                <p className="mt-2 text-xs leading-5 text-[#0D1B2A]/62">{step.body}</p>
-                {index === 0 ? (
-                  <button
-                    type="button"
-                    onClick={onOpenPaidReports}
-                    className="mt-3 inline-flex min-h-10 items-center rounded-full bg-[#0D1B2A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#142941]"
-                  >
-                    Open Paid Reports
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ol>
+
           <p className="mt-3 text-xs leading-5 text-[#0D1B2A]/68">
             A paid property report can provide ownership, transfer and deeds-level context, but it
             may not be the certified title deed. A conveyancer or the Deeds Office may still be
             needed for the actual deed and legal interpretation.
           </p>
-        </section>
+        </details>
       )}
 
       <section className="rounded-[1.25rem] border border-[#0D1B2A]/10 bg-white p-4">

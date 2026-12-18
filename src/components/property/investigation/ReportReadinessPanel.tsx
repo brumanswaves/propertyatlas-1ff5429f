@@ -24,6 +24,16 @@ export function ReportReadinessPanel({ plan, report, onOpenReport }: ReportReadi
       data-testid="report-readiness"
       className="rounded-[1.5rem] border border-[#0D1B2A]/10 bg-white/95 p-4 md:p-6"
     >
+      <button
+        type="button"
+        onClick={onOpenReport}
+        className={cn(
+          "mb-4 inline-flex w-full justify-center min-h-12 items-center sm:w-auto gap-2 rounded-full px-5 py-3 text-sm font-semibold transition",
+          "bg-[#0D1B2A] text-white hover:brightness-110",
+        )}
+      >
+        Preview current report <ArrowRight className="h-4 w-4" />
+      </button>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-[#0D1B2A]">
@@ -85,17 +95,6 @@ export function ReportReadinessPanel({ plan, report, onOpenReport }: ReportReadi
           </ul>
         </div>
       </div>
-
-      <button
-        type="button"
-        onClick={onOpenReport}
-        className={cn(
-          "mt-4 inline-flex min-h-11 items-center gap-2 rounded-full px-5 py-3 text-sm font-semibold transition",
-          "bg-[#0D1B2A] text-white hover:brightness-110",
-        )}
-      >
-        Preview current report <ArrowRight className="h-4 w-4" />
-      </button>
     </section>
   );
 }

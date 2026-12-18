@@ -69,7 +69,7 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     label: "Add address",
     shortLabel: "Address",
     description:
-      "Check the street address against a rates bill or the listing. Save it only if it matches this plot. You can come back if you have no street number.",
+      "Check the street and entrance against a rates bill or the listing. Save a working address or skip if unsure. The official erf stays the same.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["identity"],
     relatedTaskIds: [],
@@ -108,7 +108,7 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     label: "Confirm zoning",
     shortLabel: "Zoning",
     description:
-      "Find the zoning on a municipal record for this erf. Record what you can support and check any proposed use with the municipality.",
+      "Zoning affects what you can build. Select the option that matches your municipal record. If none matches, continue without confirming.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["zoning"],
     relatedTaskIds: ["confirm-zoning"],
@@ -176,7 +176,7 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     label: "Review report",
     shortLabel: "Report",
     description:
-      "Review missing checks below, then open the report. Look at the evidence behind each finding and keep a list of what you still need to confirm.",
+      "Open the report to see what you know and what still needs checking. You can return to any step and update the report.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["report"],
     relatedTaskIds: ["review-report"],
@@ -214,6 +214,21 @@ function prerequisitesMet(
   skippedIds: Set<GuidedInvestigationStepId>,
 ) {
   return definition.prerequisites.every((id) => completeIds.has(id) || skippedIds.has(id));
+}
+
+// A locally completed check can otherwise advance the inferred step and unmount
+// its save/error controls before the account confirms the write.
+export function keepStepDuringSave(
+  snapshot: InvestigationSnapshot,
+  step: "zoning" | "property-checks",
+) {
+  return {
+    ...snapshot,
+    currentStepId: step,
+    intentionallyVisitedStepIds: Array.from(
+      new Set([...snapshot.intentionallyVisitedStepIds, step]),
+    ),
+  };
 }
 
 export function selectGuidedInvestigationStep(

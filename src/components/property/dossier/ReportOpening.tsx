@@ -73,7 +73,7 @@ export function ReportOpening({
         id="report-opening-header"
         className="report-section border-b border-border pb-5 scroll-mt-6"
       >
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <AtlasPin variant="horizontal" title="Easy Erf" className="h-[30px] w-auto" />
           {!printOnly && onPrint && (
             <button
@@ -81,9 +81,9 @@ export function ReportOpening({
               onClick={onPrint}
               title="Print / Save PDF"
               aria-label="Print / Save PDF"
-              className="report-no-print inline-flex h-11 w-11 items-center justify-center rounded border border-border hover:bg-muted"
+              className="report-no-print inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded border border-border px-3 text-sm font-semibold hover:bg-muted"
             >
-              <Printer className="h-5 w-5" />
+              <Printer className="h-4 w-4" /> Print / Save PDF
             </button>
           )}
         </div>

@@ -32,6 +32,7 @@ import {
 import { validateInvestigationBrief } from "../../../supabase/functions/_shared/investigationBrief";
 import { validateHumanReviewReportContent } from "../../../supabase/functions/_shared/easyErfHumanReviewContract";
 import type { InvestigationAssembly } from "@/lib/investigation/sharedInvestigation";
+import { buildGuidedInvestigationJourney } from "@/lib/investigation/guidedJourney";
 import {
   HUMAN_ONLY_REVIEW_MODEL,
   type InvestigationReviewVersion,
@@ -63,6 +64,20 @@ export function SharedInvestigationReport({
 }) {
   const scopedOrderId = version?.order_id ?? orderId;
   const versionId = version?.id;
+  // Only show the current buyer's choices in their own working report.
+  // Never mix a live draft into a reviewed version or an order.
+  const selfService = !version && !orderId;
+  const skippedChecks = selfService
+    ? buildGuidedInvestigationJourney(assembly.facts, assembly.workspaceState)
+        .filter((step) => step.skipped)
+        .map((step) => step.label)
+    : [];
+  const workingZone =
+    selfService &&
+    assembly.planning.zone &&
+    assembly.planning.userConfirmedZoneCode === assembly.planning.zone.code
+      ? assembly.planning.zone
+      : null;
   const fileRequest = useRef<AbortController | null>(null);
   const returnLink = useRef<HTMLElement | null>(null);
   const printOnly = Boolean(openingControls?.printOnly);
@@ -264,6 +279,21 @@ export function SharedInvestigationReport({
                 <p className="mt-2 text-xs">
                   The working investigation has changed. This report preserves the evidence reviewed
                   for this version.
+                </p>
+              )}
+            </div>
+          ) : selfService && (workingZone || skippedChecks.length > 0) ? (
+            <div className="space-y-2">
+              <p>Self-service investigation · Not human reviewed.</p>
+              {workingZone && (
+                <p className="text-sm text-slate-800">
+                  <b>Working zoning · {workingZone.code}</b> · {workingZone.name}. You chose this
+                  for planning. Confirm the proposed use with the municipality.
+                </p>
+              )}
+              {skippedChecks.length > 0 && (
+                <p className="text-sm text-amber-900">
+                  <b>Checks left open</b> · {skippedChecks.join(", ")}.
                 </p>
               )}
             </div>

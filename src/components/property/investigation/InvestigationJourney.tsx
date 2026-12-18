@@ -124,7 +124,9 @@ function BuyerJourneySteps({
         step={activeStep}
         steps={steps}
         onSelectStep={onSelectStep}
-        onSkipStep={onSkipStep}
+        onSkipStep={
+          activeStep.id === "zoning" || activeStep.id === "property-checks" ? undefined : onSkipStep
+        }
         onOpenExpertWorkspace={onOpenExpertWorkspace}
       >
         {activeStep.id === "confirm-property" ? (
@@ -162,27 +164,19 @@ function BuyerJourneySteps({
           />
         ) : activeStep.id === "zoning" ? (
           <div className="space-y-4">
-            {lead ? (
-              <p className="rounded-xl bg-teal-50 p-3 text-sm text-teal-950">
-                {lead.zone ? (
-                  <>
-                    Kouga map suggestion · <b>{lead.zone}</b>.{" "}
-                  </>
-                ) : (
-                  "Kouga did not give a clear zoning match. "
-                )}
-                Ask the municipality for written confirmation before relying on this for plans.
-              </p>
-            ) : (
-              <KougaSection check={check} />
-            )}
-            <GuidedZoningStep parcel={parcel} onContinue={() => onSelectStep("property-checks")} />
-            <details>
-              <summary className="min-h-11 cursor-pointer text-sm font-semibold">
-                Planning investigation details
-              </summary>
-              <PlanningInvestigationPanel job={planningInvestigationJob} />
-            </details>
+            {!lead && <KougaSection check={check} actionLabel="Find zoning by erf" />}
+            <GuidedZoningStep
+              parcel={parcel}
+              mappedZone={lead?.zone}
+              onContinue={() => onSelectStep("property-checks")}
+            >
+              <details>
+                <summary className="min-h-11 cursor-pointer text-sm font-semibold">
+                  More planning details
+                </summary>
+                <PlanningInvestigationPanel job={planningInvestigationJob} />
+              </details>
+            </GuidedZoningStep>
           </div>
         ) : activeStep.id === "property-checks" ? (
           <GuidedPropertyChecksStep parcel={parcel} onContinue={() => onSelectStep("market")} />
@@ -209,6 +203,11 @@ function BuyerJourneySteps({
           />
         ) : activeStep.id === "report" ? (
           <>
+            <GuidedReportStep
+              plan={plan}
+              report={report}
+              onOpenReport={() => onOpenExpertWorkspace("stoep-report")}
+            />
             {steps.some((s) => s.skipped) && (
               <section className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
                 <h4 className="text-sm font-bold">Checks you skipped</h4>
@@ -231,27 +230,12 @@ function BuyerJourneySteps({
                 </div>
               </section>
             )}
-            <GuidedReportStep
-              plan={plan}
-              report={report}
-              onOpenReport={() => onOpenExpertWorkspace("stoep-report")}
-            />
           </>
         ) : null}
       </InvestigationStepShell>
-      <section className="rounded-[1.25rem] border border-[#0D1B2A]/10 bg-white/82 p-4">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div>
-            <h3 className="text-sm font-semibold tracking-tight text-[#0D1B2A]">
-              Need the expert tools?
-            </h3>
-            <p className="mt-1 text-sm leading-6 text-[#0D1B2A]/62">
-              Open documents, market evidence, calculations or the report directly.
-            </p>
-          </div>
-          <ExpertWorkspaceLauncher onOpenExpertWorkspace={onOpenExpertWorkspace} />
-        </div>
-      </section>
+      <div className="flex justify-center">
+        <ExpertWorkspaceLauncher onOpenExpertWorkspace={onOpenExpertWorkspace} />
+      </div>
     </div>
   );
 }

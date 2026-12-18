@@ -2870,9 +2870,9 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
               )}
             >
               {workspaceState.dirty
-                ? "Unsaved changes"
+                ? "Unsaved changes on device"
                 : workspaceState.saved
-                  ? "Draft saved"
+                  ? "Draft saved on device"
                   : saved
                     ? "Plot saved"
                     : "Preview"}
@@ -3008,11 +3008,11 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
             <h2 className="min-w-0 flex-auto break-words text-base font-semibold tracking-tight text-foreground md:mt-1 md:text-lg">
               {resolved.displayTitle}
             </h2>
-            <div className="inline-flex shrink-0 rounded-full bg-[#0D1B2A]/8 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] text-[#0D1B2A] md:hidden">
+            <div className="inline-flex max-w-full rounded-lg bg-[#0D1B2A]/8 px-1.5 py-0.5 text-[10px] font-semibold text-[#0D1B2A] md:hidden">
               {workspaceState.dirty
-                ? "Unsaved changes"
+                ? "Local draft changed"
                 : workspaceState.saved
-                  ? "Draft saved"
+                  ? "Saved on device"
                   : saved
                     ? "Plot saved"
                     : "Preview"}
@@ -3142,13 +3142,13 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
           expertWorkspaceOpen ? "md:ml-64" : "",
         )}
       >
-        {!isOverview && (
+        {!isOverview && tab !== "stoep-report" && (
           <section className="mx-4 mt-4 md:mx-7" data-done-for-you-placement="before-primary-work">
             {takeoverOffer}
           </section>
         )}
         <InvestigationSaveNotice parcelId={parcelId} userId={userId} />
-        {expertWorkspaceOpen && (
+        {expertWorkspaceOpen && tab !== "stoep-report" && (
           <>
             <section className="mx-4 mt-4 rounded-[1.35rem] border border-[#0D1B2A]/10 bg-white/88 px-4 py-3 shadow-[0_16px_44px_-36px_rgba(13,27,42,0.45)] md:mx-7 md:mt-5">
               <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#64748B]">
@@ -3186,7 +3186,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
           </>
         )}
 
-        {expertWorkspaceOpen && (
+        {expertWorkspaceOpen && tab !== "stoep-report" && (
           <section className="mx-4 mt-4 rounded-[1.75rem] border border-[#0D1B2A]/10 bg-white/92 p-5 shadow-[0_18px_48px_-36px_rgba(13,27,42,0.42)] backdrop-blur md:mx-7 md:mt-7 md:p-6">
             <div className="inline-flex items-center rounded-full bg-[#0D1B2A] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-white ring-1 ring-[#0D1B2A]/10">
               Workbench / {activeSection.title}

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { NormalizedOfficialParcel } from "@/lib/parcels/officialParcelId";
+import { keepStepDuringSave } from "@/lib/investigation/guidedJourney";
 import {
   findMunicipalityPlanningRegistry,
   planningSourcesFor,
@@ -36,7 +37,11 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth/useAuth";
 import { useSharedInvestigationScope } from "@/lib/investigation/sharedInvestigationContext";
 import { readErfWorkspaceState, updateErfWorkspaceState } from "@/lib/workbench/erfWorkspaceState";
-import { buildSavedInvestigationUserDataPatch, flushSavedInvestigation, workspaceFromSavedInvestigation } from "@/lib/workbench/savedInvestigationProjection";
+import {
+  buildSavedInvestigationUserDataPatch,
+  flushSavedInvestigation,
+  workspaceFromSavedInvestigation,
+} from "@/lib/workbench/savedInvestigationProjection";
 import { toSupabaseJson } from "@/lib/supabase/json";
 
 interface GuidedPropertyChecksStepProps {
@@ -133,12 +138,17 @@ function categoryLabel(asset: ErfAsset) {
 export function GuidedPropertyChecksStep({ parcel, onContinue }: GuidedPropertyChecksStepProps) {
   const { user } = useAuth();
   const shared = useSharedInvestigationScope(parcel.id);
-  const operationScope = useMemo(() => ({ active: true, parcelId: parcel.id, userId: user?.id }), [parcel.id, user?.id]);
+  const operationScope = useMemo(
+    () => ({ active: true, parcelId: parcel.id, userId: user?.id }),
+    [parcel.id, user?.id],
+  );
   useLayoutEffect(() => {
     operationScope.active = true;
     setContinuing(false);
     setContinueError(null);
-    return () => { operationScope.active = false; };
+    return () => {
+      operationScope.active = false;
+    };
   }, [operationScope]);
   const [continuing, setContinuing] = useState(false);
   const [continueError, setContinueError] = useState<string | null>(null);
@@ -150,18 +160,37 @@ export function GuidedPropertyChecksStep({ parcel, onContinue }: GuidedPropertyC
       const workspace = shared
         ? workspaceFromSavedInvestigation(parcel.id, shared.snapshot.userData)
         : readErfWorkspaceState(parcel.id, undefined, user?.id ?? null);
-      const investigation = { ...workspace.investigation,
-        acknowledgedTaskIds: Array.from(new Set([...workspace.investigation.acknowledgedTaskIds, "property-checks"])),
+      const investigation = {
+        ...(shared
+          ? workspace.investigation
+          : keepStepDuringSave(workspace.investigation, "property-checks")),
+        acknowledgedTaskIds: Array.from(
+          new Set([...workspace.investigation.acknowledgedTaskIds, "property-checks"]),
+        ),
       };
       if (shared) {
-        await shared.save(toSupabaseJson(buildSavedInvestigationUserDataPatch(parcel.id, { ...workspace, investigation })));
+        await shared.save(
+          toSupabaseJson(
+            buildSavedInvestigationUserDataPatch(parcel.id, { ...workspace, investigation }),
+          ),
+        );
       } else {
-        updateErfWorkspaceState(parcel.id, { investigation, dirty: true }, undefined, user?.id ?? null);
+        updateErfWorkspaceState(
+          parcel.id,
+          { investigation, dirty: true },
+          undefined,
+          user?.id ?? null,
+        );
         if (user) await flushSavedInvestigation(parcel.id, user.id);
       }
       if (operationScope.active) onContinue();
     } catch (failure) {
-      if (operationScope.active) setContinueError(failure instanceof Error ? failure.message : "Progress could not be saved. Retry to continue.");
+      if (operationScope.active)
+        setContinueError(
+          failure instanceof Error
+            ? failure.message
+            : "Progress could not be saved. Retry to continue.",
+        );
     } finally {
       if (operationScope.active) setContinuing(false);
     }
@@ -326,7 +355,8 @@ export function GuidedPropertyChecksStep({ parcel, onContinue }: GuidedPropertyC
               Add plans, photos or a survey only if you have them
             </h4>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-[#0D1B2A]/66">
-              These files can strengthen the property check, but they are not required to continue the investigation. If none are available, continue and record that limitation in the investigation rather than blocking the whole report.
+              On a visit, photograph the access road, slope and any buildings. Ask the seller for
+              approved plans. You can carry on without files.
             </p>
           </div>
           <span
@@ -458,20 +488,22 @@ export function GuidedPropertyChecksStep({ parcel, onContinue }: GuidedPropertyC
         ) : null}
       </section>
 
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-        {[
-          ["Verified approvals", approvedPlans.length],
-          ["User-identified plans", userIdentifiedPlans.length],
-          ["Building photos", existingBuildingPhotos.length],
-          ["Site photos", sitePhotos.length],
-          ["Matched surveys", usableTopography.length],
-        ].map(([label, value]) => (
-          <div key={String(label)} className="rounded-xl border border-[#0D1B2A]/10 bg-white p-3">
-            <div className="text-2xl font-semibold tracking-tight text-[#0D1B2A]">{value}</div>
-            <div className="mt-1 text-xs font-medium text-[#64748B]">{label}</div>
-          </div>
-        ))}
-      </section>
+      {vault.assets.length > 0 && (
+        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          {[
+            ["Verified approvals", approvedPlans.length],
+            ["User-identified plans", userIdentifiedPlans.length],
+            ["Building photos", existingBuildingPhotos.length],
+            ["Site photos", sitePhotos.length],
+            ["Matched surveys", usableTopography.length],
+          ].map(([label, value]) => (
+            <div key={String(label)} className="rounded-xl border border-[#0D1B2A]/10 bg-white p-3">
+              <div className="text-2xl font-semibold tracking-tight text-[#0D1B2A]">{value}</div>
+              <div className="mt-1 text-xs font-medium text-[#64748B]">{label}</div>
+            </div>
+          ))}
+        </section>
+      )}
 
       <section className="rounded-[1.25rem] border border-[#0D1B2A]/10 bg-white p-4">
         <div className="flex items-center justify-between gap-3">
@@ -609,15 +641,19 @@ export function GuidedPropertyChecksStep({ parcel, onContinue }: GuidedPropertyC
           </div>
         ) : (
           <p className="mt-4 text-sm text-[#0D1B2A]/58">
-            No optional property-check files have been added. You can continue and record the limitation in the investigation.
+            No optional property-check files have been added.
           </p>
         )}
       </section>
 
-      {continueError ? <p role="alert" className="text-sm text-red-700">{continueError}</p> : null}
+      {continueError ? (
+        <p role="alert" className="text-sm text-red-700">
+          {continueError}
+        </p>
+      ) : null}
       <div className="flex flex-col items-end gap-2 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs leading-5 text-[#64748B]">
-          No upload is required to move on. Continue when you have reviewed what is available.
+          Next · Market evidence. Continuing leaves missing evidence unverified.
         </p>
         <button
           type="button"
@@ -625,7 +661,11 @@ export function GuidedPropertyChecksStep({ parcel, onContinue }: GuidedPropertyC
           disabled={continuing}
           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#FF6A00] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_14px_34px_-20px_rgba(255,106,0,0.9)] transition hover:bg-[#FF7D1F]"
         >
-          {continuing ? "Saving decision..." : vault.assets.length ? "Continue to Market evidence" : "Continue without additional documents"}
+          {continuing
+            ? "Saving decision..."
+            : vault.assets.length
+              ? "Continue to Market evidence"
+              : "Continue without additional documents"}
         </button>
       </div>
     </div>
