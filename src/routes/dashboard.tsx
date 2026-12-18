@@ -20,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { PropertySessionError } from "@/lib/workbench/propertySession";
 import { forgetComparisonWithPlot, needsSizeCheck } from "@/lib/workbench/savedComparison";
 import { useAccountComparison } from "@/lib/workbench/accountComparison";
 import { PlotComparison } from "@/components/account/PlotComparison";
@@ -99,6 +100,7 @@ function AccountDashboard({ userId }: { userId: string }) {
     saved: SavedRow[];
     notes: NoteRow[];
     failed: boolean;
+    signInRequired?: boolean;
     complete: boolean;
   } | null>(null);
   // Hide the previous account's rows, counts and activity during the render
@@ -118,10 +120,17 @@ function AccountDashboard({ userId }: { userId: string }) {
         const result = await readDashboardMetadata(userId, request.signal);
         if (request.signal.aborted) return;
         setResponse({ userId, ...result, failed: false });
-      } catch {
+      } catch (failure) {
         if (request.signal.aborted) return;
         request.abort();
-        setResponse({ userId, saved: [], notes: [], failed: true, complete: false });
+        setResponse({
+          userId,
+          saved: [],
+          notes: [],
+          failed: true,
+          complete: false,
+          signInRequired: failure instanceof PropertySessionError,
+        });
       }
     })();
 
@@ -304,7 +313,9 @@ function AccountDashboard({ userId }: { userId: string }) {
           ) : currentResponse?.failed ? (
             <div role="alert" className="mt-4 rounded-2xl border border-border bg-card p-6 text-sm">
               <p>
-                We could not load your saved investigations. Your saved work has not been changed.
+                {currentResponse.signInRequired
+                  ? "We couldn’t verify your sign-in. Sign out and sign back in with the same account to load My Properties."
+                  : "We could not load your saved investigations. Your saved work has not been changed."}
               </p>
               <button
                 type="button"

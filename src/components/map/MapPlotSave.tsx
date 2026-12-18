@@ -3,6 +3,7 @@ import { Bookmark, BookmarkCheck, LoaderCircle } from "lucide-react";
 import { buildSavedParcelMapHref } from "@/lib/parcels/officialParcelId";
 import type { IndexedOfficialParcel } from "@/lib/search/officialParcelIndex";
 import { saveMapPlot } from "@/lib/workbench/saveMapPlot";
+import { PropertySessionError } from "@/lib/workbench/propertySession";
 
 export function MapPlotSave({
   owner,
@@ -11,7 +12,9 @@ export function MapPlotSave({
   owner: string | null;
   parcel: IndexedOfficialParcel;
 }) {
-  const [state, setState] = useState<"idle" | "busy" | "saved" | "existing" | "unknown">("idle");
+  const [state, setState] = useState<"idle" | "busy" | "saved" | "existing" | "unknown" | "signin">(
+    "idle",
+  );
   const request = useRef<AbortController | null>(null);
   useEffect(
     () => () => {
@@ -27,8 +30,9 @@ export function MapPlotSave({
     try {
       const result = await saveMapPlot(owner, parcel, controller.signal);
       if (!controller.signal.aborted) setState(result);
-    } catch {
-      if (!controller.signal.aborted) setState("unknown");
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setState(error instanceof PropertySessionError ? "signin" : "unknown");
     }
   }
   const action =
@@ -46,6 +50,12 @@ export function MapPlotSave({
       </a>
     );
   }
+  if (state === "signin")
+    return (
+      <div role="alert" className="text-xs">
+        Sign out and sign back in with the same account. Check My Properties before saving again.
+      </div>
+    );
   if (state === "unknown")
     return (
       <div role="alert" className="text-xs">

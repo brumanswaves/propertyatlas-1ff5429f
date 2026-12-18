@@ -129,7 +129,16 @@ import {
   readPropertyJourneyLocation,
   writePropertyJourneyLocation,
 } from "@/lib/workbench/propertyJourneyHistory";
-import { InvestigationSaveNotice } from "@/components/workbench/InvestigationSaveNotice";
+import {
+  InvestigationSaveNotice,
+  needsInvestigationRecheck,
+} from "@/components/workbench/InvestigationSaveNotice";
+import {
+  PropertySessionError,
+  propertySession,
+  readPropertyWithSession,
+  rejectedPropertySession,
+} from "@/lib/workbench/propertySession";
 import { prepareCustomerInvestigation } from "@/lib/investigation/investigationClient";
 import {
   prepareGuidedIdentityConfirmationTransition,
@@ -1772,6 +1781,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
     area?: number | null;
   } | null>(null);
   const bookmarkRead = useRef(0);
+  const saveScope = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dossierContentRef = useRef<HTMLDivElement | null>(null);
 
@@ -1787,6 +1797,11 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
     "LOCAL_MUNIC",
   ]);
   const parcelId = buildSelectedOfficialParcelId(selection);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    saveScope.current = controller;
+    return () => controller.abort();
+  }, [userId, parcelId]);
   const saved = bookmark?.owner === userId && bookmark?.id === parcelId;
   const {
     saved: comparison,
@@ -1942,13 +1957,16 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
     setBookmark(null);
     if (!userId) return;
     const controller = new AbortController();
-    supabase
-      .from("saved_properties")
-      .select(SAVED_PLOT_CHECK_SELECT)
-      .eq("user_id", userId)
-      .eq("parcel_id", parcelId)
-      .abortSignal(controller.signal)
-      .maybeSingle()
+    readPropertyWithSession(supabase.auth, userId, controller.signal, (access) =>
+      supabase
+        .from("saved_properties")
+        .select(SAVED_PLOT_CHECK_SELECT)
+        .eq("user_id", userId)
+        .eq("parcel_id", parcelId)
+        .setHeader("Authorization", "Bearer " + access)
+        .abortSignal(controller.signal)
+        .maybeSingle(),
+    )
       .then(({ data, error }) => {
         if (controller.signal.aborted || bookmarkRead.current !== read) return;
         if (!data || error) return;
@@ -1964,6 +1982,9 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
         } catch {
           toast.error("Could not verify the saved plot. Check My Properties.");
         }
+      })
+      .catch(() => {
+        // The investigation notice owns session recovery. Never infer a saved row here.
       });
     return () => controller.abort();
   }, [user?.id, parcelId]);
@@ -2134,6 +2155,12 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
       return;
     }
     if (savingProperty) return;
+    const signal = saveScope.current?.signal;
+    if (!signal || signal.aborted) return;
+    if (needsInvestigationRecheck(parcelId, user.id)) {
+      toast.error("Recheck this investigation before saving. Your draft is retained.");
+      return;
+    }
     setSavingProperty(true);
     try {
       if (saved) {
@@ -2191,6 +2218,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
           userEntered: userAddr ?? null,
           fetchedAt: new Date().toISOString(),
         };
+        let submitted = false;
         try {
           let baseline: Record<string, unknown> = {};
           let isNew = false;
@@ -2207,21 +2235,31 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
               },
             ],
             readExisting: async () => {
-              const { data, error } = await supabase
-                .from("saved_properties")
-                .select("user_data, external_links")
-                .eq("user_id", user.id)
-                .eq("parcel_id", parcelId)
-                .maybeSingle();
+              const { data, error } = await readPropertyWithSession(
+                supabase.auth,
+                user.id,
+                signal,
+                (access) =>
+                  supabase
+                    .from("saved_properties")
+                    .select("user_data, external_links")
+                    .eq("user_id", user.id)
+                    .eq("parcel_id", parcelId)
+                    .setHeader("Authorization", "Bearer " + access)
+                    .abortSignal(signal)
+                    .maybeSingle(),
+              );
               if (error) throw error;
               baseline = isSavedPropertyUserData(data?.user_data) ? data.user_data : {};
               isNew = !data;
               return data ? { userData: data.user_data, externalLinks: data.external_links } : null;
             },
             write: async (record) => {
-              const { data: session } = await supabase.auth.getSession();
-              if (session.session?.user.id !== user.id)
-                throw new Error("The signed-in account changed.");
+              const accessToken = await propertySession(supabase.auth, user.id, signal);
+              const assertCurrent = () => signal.throwIfAborted();
+              assertCurrent();
+              if (needsInvestigationRecheck(parcelId, user.id)) throw new PropertySessionError();
+              submitted = true;
               storedUserData = await patchSavedPropertyUserData(
                 parcelId,
                 {
@@ -2235,22 +2273,39 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
                 },
                 supabase,
                 baseline,
+                { accessToken, signal, assertCurrent },
               );
+              const current = await propertySession(supabase.auth, user.id, signal);
+              assertCurrent();
               const { error } = await supabase
                 .from("saved_properties")
                 .update({
                   external_links: record.externalLinks as never,
                 })
                 .eq("user_id", user.id)
-                .eq("parcel_id", parcelId);
+                .eq("parcel_id", parcelId)
+                .setHeader("Authorization", "Bearer " + current)
+                .abortSignal(signal);
               if (error) throw error;
+              await propertySession(supabase.auth, user.id, signal);
             },
           });
+          signal.throwIfAborted();
           setSaved(true);
           await flushSavedInvestigation(parcelId, user.id, isNew ? storedUserData : undefined);
-          toast.success("Property saved");
-        } catch {
-          toast.error("Could not save this property. Please try again.");
+          if (!signal.aborted) toast.success("Property saved");
+        } catch (failure) {
+          if (signal.aborted) return;
+          if (submitted)
+            toast.error(
+              "Save not confirmed. Check My Properties before trying again. Your draft is retained.",
+            );
+          else if (failure instanceof PropertySessionError || rejectedPropertySession(failure))
+            toast.error(new PropertySessionError().message);
+          else
+            toast.error(
+              "Could not check this property. Nothing was sent for saving. Your draft is retained.",
+            );
         }
       }
     } finally {

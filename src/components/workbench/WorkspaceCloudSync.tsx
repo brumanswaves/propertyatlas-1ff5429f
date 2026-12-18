@@ -1,4 +1,5 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useState } from "react";
+import { PropertySessionError, readPropertyWithSession } from "@/lib/workbench/propertySession";
 import { useAuth } from "@/lib/auth/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -74,6 +75,7 @@ export function WorkspaceCloudSync({
 }) {
   const { user, loading } = useAuth();
   const accountId = user?.id ?? null;
+  const [readAttempt, setReadAttempt] = useState(0);
   useLayoutEffect(() => {
     if (loading || !userId || !parcelId || accountId !== userId || typeof window === "undefined")
       return;
@@ -107,17 +109,32 @@ export function WorkspaceCloudSync({
           failure instanceof Error
             ? failure.message
             : "The saved investigation could not be read. Your browser draft is retained.",
-        ...(allowRestore ? { loadSaved: loadSavedVersion } : {}),
+        ...(loadFailure instanceof PropertySessionError
+          ? {
+              retryRead: () => {
+                if (!request.signal.aborted) setReadAttempt((attempt) => attempt + 1);
+              },
+            }
+          : allowRestore
+            ? { loadSaved: loadSavedVersion }
+            : {}),
       });
     };
     const readSaved = async () => {
       assertCurrent();
-      const { data, error } = await supabase
-        .from("saved_properties")
-        .select("id, user_id, parcel_id, user_data")
-        .eq("user_id", userId)
-        .eq("parcel_id", parcelId)
-        .abortSignal(request.signal);
+      const { data, error } = await readPropertyWithSession(
+        supabase.auth,
+        userId,
+        request.signal,
+        (access) =>
+          supabase
+            .from("saved_properties")
+            .select("id, user_id, parcel_id, user_data")
+            .eq("user_id", userId)
+            .eq("parcel_id", parcelId)
+            .setHeader("Authorization", "Bearer " + access)
+            .abortSignal(request.signal),
+      );
       assertCurrent();
       if (error || !Array.isArray(data))
         throw new Error(
@@ -306,8 +323,13 @@ export function WorkspaceCloudSync({
         if (automaticEntry) clearTimeout(timer);
         // Re-entering an already acknowledged identical investigation is a read.
         // Preserve its local timestamps; dirty/unsaved drafts still receive acknowledgement.
-        if (!hasBrowser || automaticEntry || !workspace.saved || workspace.dirty ||
-            !sameInvestigationContent(local, remote)) {
+        if (
+          !hasBrowser ||
+          automaticEntry ||
+          !workspace.saved ||
+          workspace.dirty ||
+          !sameInvestigationContent(local, remote)
+        ) {
           restore(() => {
             if (cloudInputs) writeStoredBuildEnvelopeInputs(parcelId, cloudInputs, userId);
             if (projection) {
@@ -333,10 +355,12 @@ export function WorkspaceCloudSync({
       assertCurrent();
       scheduleRecheck(reconciled);
     };
-    const hydration = hydrate().finally(() => entryRead.finish()).catch((failure) => {
-      loadFailure = failure;
-      notice(failure, true);
-    });
+    const hydration = hydrate()
+      .finally(() => entryRead.finish())
+      .catch((failure) => {
+        loadFailure = failure;
+        notice(failure, true);
+      });
     const sync = async () => {
       assertCurrent();
       if (loadFailure) throw loadFailure;
@@ -401,10 +425,12 @@ export function WorkspaceCloudSync({
       const automaticWrite = entryRead.automaticWriteInProgress();
       clearTimeout(timer);
       timer = setTimeout(() => {
-        void hydration.then(() => {
-          if (automaticWrite && automaticEntryRestored) return;
-          return queueSync();
-        }).catch(() => {});
+        void hydration
+          .then(() => {
+            if (automaticWrite && automaticEntryRestored) return;
+            return queueSync();
+          })
+          .catch(() => {});
       }, CLOUD_SYNC_DEBOUNCE_MS);
     };
     const onFlush = (event: Event) => {
@@ -445,7 +471,7 @@ export function WorkspaceCloudSync({
       window.removeEventListener(FLUSH_INVESTIGATION_EVENT, onFlush);
       setInvestigationSaveNotice(parcelId, userId, null);
     };
-  }, [accountId, loading, userId, parcelId]);
+  }, [accountId, loading, userId, parcelId, readAttempt]);
   return null;
 }
 

@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { readPropertyWithSession } from "./propertySession";
 import { CANONICAL_AREA_KEYS } from "@/lib/evidence/parcelArea";
 import { GUIDED_INVESTIGATION_STEPS } from "@/lib/investigation/guidedJourney";
 
@@ -205,14 +206,17 @@ export async function readDashboardMetadata(owner: string, signal: AbortSignal) 
     for (let page = 0; page < MAX_PAGES; page++) {
       assertCurrent();
       const offset = rows.length;
-      const result = await supabase
-        .from(table)
-        .select(select, { count: "exact" })
-        .eq("user_id", owner)
-        .order(table === "saved_properties" ? "created_at" : "updated_at", { ascending: false })
-        .order("parcel_id", { ascending: true })
-        .range(offset, offset + DASHBOARD_PAGE_SIZE - 1)
-        .abortSignal(signal);
+      const result = await readPropertyWithSession(supabase.auth, owner, signal, (access) =>
+        supabase
+          .from(table)
+          .select(select, { count: "exact" })
+          .eq("user_id", owner)
+          .order(table === "saved_properties" ? "created_at" : "updated_at", { ascending: false })
+          .order("parcel_id", { ascending: true })
+          .range(offset, offset + DASHBOARD_PAGE_SIZE - 1)
+          .setHeader("Authorization", "Bearer " + access)
+          .abortSignal(signal),
+      );
       assertCurrent();
       if (
         result.error ||

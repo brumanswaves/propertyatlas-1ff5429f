@@ -1,4 +1,10 @@
 import { supabase } from "@/integrations/supabase/client";
+import {
+  propertySession,
+  readPropertyWithSession,
+  rejectedPropertySession,
+  PropertySessionError,
+} from "./propertySession";
 import { CANONICAL_AREA_KEYS, toValidAreaM2 } from "@/lib/evidence/parcelArea";
 import {
   buildSelectedOfficialParcelId,
@@ -88,15 +94,28 @@ export async function saveMapPlot(
   client = supabase,
 ) {
   const data = mapBookmark(parcel);
-  const session = async () => {
-    signal.throwIfAborted();
-    const { data, error } = await client.auth.getSession();
-    signal.throwIfAborted();
-    if (error || !owner || data.session?.user.id !== owner || !data.session.access_token)
-      throw new Error("Account changed.");
-    return data.session;
+  const exists = async () => {
+    const read = await readPropertyWithSession(client.auth, owner, signal, (access) =>
+      client
+        .from("saved_properties")
+        .select("user_id,parcel_id")
+        .eq("user_id", owner)
+        .eq("parcel_id", parcel.id)
+        .setHeader("Authorization", "Bearer " + access)
+        .abortSignal(signal),
+    );
+    if (read.error || !Array.isArray(read.data)) throw new Error("Bookmark read failed.");
+    if (!read.data.length) return false;
+    if (
+      read.data.length !== 1 ||
+      read.data[0].user_id !== owner ||
+      read.data[0].parcel_id !== parcel.id
+    )
+      throw new Error("Bookmark identity mismatch.");
+    return true;
   };
-  const current = await session();
+  if (await exists()) return "existing";
+  const current = await propertySession(client.auth, owner, signal);
   signal.throwIfAborted();
   // The account + parcel pair is unique. DO NOTHING preserves every namespace
   // of an existing investigation, including one created during this request.
@@ -111,26 +130,14 @@ export async function saveMapPlot(
       { onConflict: "user_id,parcel_id", ignoreDuplicates: true },
     )
     .select("user_id,parcel_id")
-    .setHeader("Authorization", "Bearer " + current.access_token)
+    .setHeader("Authorization", "Bearer " + current)
     .abortSignal(signal);
+  if (rejectedPropertySession(result.error)) throw new PropertySessionError();
   if (result.error || !Array.isArray(result.data)) throw new Error("Save unconfirmed.");
-  let rows = result.data;
-  const inserted = rows.length === 1;
-  if (rows.length === 0) {
-    const active = await session();
-    signal.throwIfAborted();
-    const read = await client
-      .from("saved_properties")
-      .select("user_id,parcel_id")
-      .eq("user_id", owner)
-      .eq("parcel_id", parcel.id)
-      .setHeader("Authorization", "Bearer " + active.access_token)
-      .abortSignal(signal);
-    if (read.error || !read.data) throw new Error("Existing bookmark unconfirmed.");
-    rows = read.data;
-  }
-  await session();
+  const rows = result.data;
+  if (!rows.length && (await exists())) return "existing";
+  await propertySession(client.auth, owner, signal);
   if (rows.length !== 1 || rows[0]?.user_id !== owner || rows[0]?.parcel_id !== parcel.id)
     throw new Error("Bookmark identity mismatch.");
-  return inserted ? "saved" : "existing";
+  return "saved";
 }
