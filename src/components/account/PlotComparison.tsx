@@ -6,16 +6,11 @@ import {
   useEffect,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import { ArrowRight, Columns2, ChevronDown, Search, Check, MapPin, X } from "lucide-react";
+import { BuyerComparison } from "./BuyerComparison";
 import { Link } from "@tanstack/react-router";
-import {
-  areaText,
-  compareFigures,
-  rand,
-  type ComparePlot,
-} from "@/lib/workbench/compareSavedPlots";
+import { takeMapPlot, areaText, type ComparePlot } from "@/lib/workbench/compareSavedPlots";
 
 import {
   readComparison,
@@ -42,6 +37,7 @@ export function PlotComparison({
   startFromCard?: Ref<(id: string) => void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [leaving, setLeaving] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [choosing, setChoosing] = useState<0 | 1 | null>(null);
   const [filter, setFilter] = useState("");
@@ -49,6 +45,7 @@ export function PlotComparison({
   const [prices, setPrices] = useState<Record<string, string>>({});
   const { saved, remote, status } = account;
   const busy = status === "saving";
+  const [sizeChecks, setSizeChecks] = useState<string[]>([]);
   const [uncertain, setUncertain] = useState(false);
   const expected = useRef(saved);
   const active = selection.map((id) => {
@@ -56,8 +53,8 @@ export function PlotComparison({
     if (!plot || !owner || saved?.owner !== owner || !needsSizeCheck(saved, plot)) return plot;
     return {
       ...plot,
-      area: null,
-      areaLabel: "Saved and map sizes differed",
+      sizeDisputed: true,
+      areaLabel: "Size needs verification",
       nextCheck: "Check the registered size against the survey diagram.",
     };
   });
@@ -72,9 +69,11 @@ export function PlotComparison({
     [saved, owner, plots],
   );
   const current = pair && owner ? makeComparison(owner, pair, prices, saved) : null;
-  const newWarning =
-    !!remote &&
-    saved?.entries.some((entry, i) => entry.checkSize && !remote.value.entries[i].checkSize);
+  if (current)
+    for (const entry of current.entries) if (sizeChecks.includes(entry.id)) entry.checkSize = true;
+  const newWarning = current?.entries.some(
+    (entry) => entry.checkSize && !needsSizeCheck(remote?.value ?? null, entry),
+  );
   const unchanged =
     !newWarning &&
     !!current &&
@@ -86,11 +85,15 @@ export function PlotComparison({
 
   // Recheck the current list first. The return link contains no comparison data.
   const start = useCallback(
-    (first?: string) => {
+    (first?: string, fromMap = false) => {
       if (plots.length < 2) return;
       expected.current = saved;
       setUnavailable(false);
       const ids = first && plots.some((p) => p.id === first) ? [first] : (restore?.ids ?? []);
+      if (fromMap && ids.length === 1 && plots.length === 2) {
+        const other = plots.find((p) => p.id !== ids[0]);
+        if (other) ids.push(other.id);
+      }
       setSelection(ids);
       setChoosing(ids.length === 2 ? null : ids.length === 1 ? 1 : 0);
       setFilter("");
@@ -122,17 +125,23 @@ export function PlotComparison({
       start(first);
       return;
     }
-    if (status !== "ready" || requested.current || !owner || window.location.hash !== "#comparison")
-      return;
+    if (status !== "ready" || requested.current || !owner) return;
+    const fromMap = window.location.hash === "#compare-plot";
+    if (!fromMap && window.location.hash !== "#comparison") return;
     requested.current = true;
     window.history.replaceState(
       window.history.state,
       "",
       window.location.pathname + window.location.search,
     );
+    if (fromMap) {
+      const first = takeMapPlot(owner, plots);
+      if (first) start(first, true);
+      return;
+    }
     if (restore) start();
     else setUnavailable(true);
-  }, [owner, restore, start, status]);
+  }, [owner, plots, restore, start, status]);
   useEffect(() => {
     if (
       !busy &&
@@ -150,6 +159,7 @@ export function PlotComparison({
       setFailure("This device’s comparison changed. Reload My Properties before saving.");
       return;
     }
+    setLeaving(null);
     setFailure("");
     if (!next && !remote) {
       expected.current = null;
@@ -180,6 +190,11 @@ export function PlotComparison({
       );
     }
   }
+  useEffect(() => {
+    if (!failure || !dialog.current?.open) return;
+    const alert = dialog.current.querySelector<HTMLElement>("#comparison-alert");
+    alert?.scrollIntoView({ block: "nearest" });
+  }, [failure]);
   const failureNotice = failure && (
     <div id="comparison-alert" role="alert" className="mt-2 text-sm text-red-800">
       {failure}
@@ -266,26 +281,6 @@ export function PlotComparison({
         </div>
       </>
     );
-  const values = pair ? compareFigures(pair[0], pair[1], prices) : null;
-  function row(label: string, render: (plot: ComparePlot, i: number) => ReactNode) {
-    return (
-      <div className="border-t border-slate-200 py-2.5">
-        <h3 className="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-          {label}
-        </h3>
-        <div className="grid grid-cols-2 gap-x-4">
-          {pair?.map((plot, i) => (
-            <div key={plot.id} className="min-w-0 text-sm leading-snug [overflow-wrap:anywhere]">
-              <span className="sr-only">
-                {i === 0 ? "A" : "B"} · {plot.title}{" "}
-              </span>
-              {render(plot, i)}
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
   return (
     <>
       {!open && uncertain && (!saved || restore) && failureNotice}
@@ -299,7 +294,9 @@ export function PlotComparison({
         <span className="min-w-0 flex-1 font-semibold">
           Compare plots
           {!restore && (
-            <small className="block font-normal text-teal-100">Choose two saved plots</small>
+            <small className="block font-normal text-teal-100">
+              See land, costs and checks side by side
+            </small>
           )}
           {restore && (
             <small className="block truncate text-xs font-normal text-teal-100">
@@ -320,20 +317,22 @@ export function PlotComparison({
         }}
         onClose={() => {
           setOpen(false);
+          setLeaving(null);
+          setSizeChecks([]);
           setPrices({});
           setSelection([]);
           setChoosing(null);
           setFilter("");
           if (!uncertain) setFailure("");
         }}
-        className="fixed inset-0 m-auto h-dvh max-h-dvh w-full max-w-2xl overflow-hidden bg-white p-0 text-[#112739] shadow-2xl backdrop:bg-slate-950/60 sm:h-[min(92dvh,55rem)] sm:rounded-3xl"
+        className="fixed inset-0 m-auto h-dvh max-h-dvh w-full max-w-2xl overflow-clip bg-white p-0 text-[#112739] shadow-2xl backdrop:bg-slate-950/60 sm:h-[min(92dvh,55rem)] sm:rounded-3xl"
       >
         {open && (
-          <div className="flex h-full flex-col">
-            <header className="shrink-0 bg-[#0d2335] px-4 pb-3 pt-[max(.5rem,env(safe-area-inset-top))] text-white sm:px-6">
+          <div className="flex h-full min-h-0 flex-col">
+            <header className="shrink-0 bg-[#0d2335] [@media(max-height:480px)]:py-0 px-4 pb-3 pt-[max(.5rem,env(safe-area-inset-top))] text-white sm:px-6">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <span className="text-[10px] font-bold uppercase tracking-[.16em] text-[#ffab68]">
+                  <span className="[@media(max-height:480px)]:hidden text-[10px] font-bold uppercase tracking-[.16em] text-[#ffab68]">
                     My Properties
                   </span>
                   <h2 className="text-xl font-bold tracking-tight">Compare plots</h2>
@@ -349,7 +348,7 @@ export function PlotComparison({
                 </button>
               </div>
               {choosing === null && (
-                <div className="mt-2 grid grid-cols-2 gap-3">
+                <div className="mt-2 grid grid-cols-2 gap-3 [@media(max-height:480px)]:mt-0">
                   {pair?.map((plot, i) => (
                     <button
                       key={plot.id}
@@ -357,6 +356,7 @@ export function PlotComparison({
                       disabled={busy || uncertain}
                       aria-label={`Change plot ${i ? "B" : "A"}, ${plot.title}`}
                       onClick={() => {
+                        setLeaving(null);
                         setChoosing(i ? 1 : 0);
                         setFilter("");
                       }}
@@ -374,7 +374,7 @@ export function PlotComparison({
                 </div>
               )}
             </header>
-            {choosing !== null ? (
+            {choosing !== null && (
               <PlotPicker
                 plots={plots}
                 slot={choosing}
@@ -402,203 +402,174 @@ export function PlotComparison({
                   setChoosing(next.length === 2 ? null : 1);
                 }}
               />
-            ) : pair && values ? (
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6">
-                <div className="grid grid-cols-2 gap-x-4 py-3">
-                  {pair.map((plot) => (
-                    <div
-                      key={plot.id}
-                      className="min-w-0 text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]"
-                    >
-                      <span className="block font-semibold text-slate-900">
-                        {plot.portion != null ? "Portion " + plot.portion : "Portion unknown"}
-                      </span>
-                      {plot.place}
-                    </div>
-                  ))}
-                </div>
-                {row("Land size", (plot) => (
-                  <>
-                    <strong className="block text-xl tracking-tight tabular-nums">
-                      {needsSizeCheck(saved, plot)
-                        ? "Check size"
-                        : plot.area == null
-                          ? "Unknown"
-                          : areaText(plot.area)}
-                    </strong>
-                    <span
-                      className={
-                        needsSizeCheck(saved, plot)
-                          ? "text-xs font-semibold text-amber-900"
-                          : "text-xs text-slate-600"
-                      }
-                    >
-                      {plot.areaLabel}
-                    </span>
-                  </>
-                ))}
-                {row("Asking price · rand", (plot, i) => (
-                  <>
-                    <label className="flex min-h-11 items-center rounded-lg border border-slate-300 bg-slate-50 px-2 focus-within:ring-2 focus-within:ring-teal-700">
-                      <span className="text-sm text-slate-500">R</span>
-                      <input
-                        disabled={busy}
-                        aria-label={"Asking price for plot " + (i ? "B" : "A")}
-                        aria-invalid={values.figures[i].invalid}
-                        inputMode="numeric"
-                        autoComplete="off"
-                        value={prices[plot.id] ?? ""}
-                        placeholder="Enter price"
-                        maxLength={18}
-                        onChange={(e) => setPrices({ ...prices, [plot.id]: e.currentTarget.value })}
-                        className="w-full min-w-0 bg-transparent pl-1.5 text-base font-semibold tabular-nums outline-none placeholder:text-sm placeholder:font-normal"
-                      />
-                    </label>
-                    {values.figures[i].invalid && (
-                      <span role="alert" className="text-xs text-red-800">
-                        Use whole rand, e.g. 950000.
-                      </span>
-                    )}
-                  </>
-                ))}
-                {row("Asking price per m²", (plot, i) => (
-                  <strong className="text-base tabular-nums">
-                    {values.figures[i].rate == null
-                      ? plot.area == null
-                        ? "Check land size"
-                        : "Enter a price"
-                      : rand(values.figures[i].rate!)}
-                  </strong>
-                ))}
-
-                {(values.delta != null || values.difference != null) && (
-                  <div
-                    role="status"
-                    className="mb-3 rounded-xl bg-[#e7f5ef] px-3 py-2.5 text-sm font-semibold leading-5 text-[#104b40]"
-                  >
-                    {values.delta != null && (
-                      <p>
-                        {values.delta === 0
-                          ? "Same recorded size."
-                          : (values.delta > 0 ? "A" : "B") +
-                            " has " +
-                            areaText(Math.abs(values.delta)) +
-                            " more land on record."}
-                      </p>
-                    )}
-                    {values.difference != null && (
-                      <p>
-                        {values.difference === 0
-                          ? "Same asking price."
-                          : (values.difference > 0 ? "B" : "A") +
-                            " is listed for " +
-                            rand(Math.abs(values.difference)) +
-                            " less."}
-                      </p>
-                    )}
-                    {values.rateDifference !== null && (
-                      <p>
-                        {values.rateDifference === 0
-                          ? "Same asking price per m²."
-                          : (values.rateDifference > 0 ? "B" : "A") +
-                            " costs " +
-                            rand(Math.abs(values.rateDifference)) +
-                            " less per m²."}
-                      </p>
-                    )}
-                  </div>
-                )}
-                {owner && (
-                  <div className="mb-3 border-t border-slate-200 pt-2">
-                    <div className="flex flex-wrap items-center justify-between gap-x-3">
-                      <button
-                        type="button"
-                        className="inline-flex min-h-11 items-center gap-2 rounded-full bg-teal-800 px-4 text-xs font-bold text-white disabled:bg-slate-100 disabled:text-slate-700"
-                        disabled={busy || uncertain || !current || (!!remote && unchanged)}
-                        onClick={() => void persist(current)}
-                      >
+            )}
+            {pair ? (
+              <div
+                hidden={choosing !== null}
+                className={choosing === null ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+              >
+                <BuyerComparison
+                  key={JSON.stringify([
+                    owner,
+                    ...pair.map((p) => [p.id, p.createdAt, p.publicCode]),
+                  ])}
+                  pair={pair}
+                  owner={owner}
+                  onConflict={(ids) =>
+                    setSizeChecks((old) => Array.from(new Set([...old, ...ids])))
+                  }
+                  sizeChecks={sizeChecks}
+                  prices={prices}
+                  setPrices={setPrices}
+                  busy={busy}
+                >
+                  {owner && (
+                    <div className="mb-3 border-t border-slate-200 pt-2">
+                      <div className="flex flex-wrap items-center justify-between gap-x-3">
+                        {saved && (
+                          <button
+                            type="button"
+                            disabled={busy || uncertain}
+                            className="min-h-11 text-xs font-semibold text-slate-600 underline underline-offset-2"
+                            onClick={() => void persist(null)}
+                          >
+                            {remote ? "Forget account comparison" : "Forget device comparison"}
+                          </button>
+                        )}
+                      </div>
+                      <p role="status" className="mt-1 text-xs leading-5 text-slate-600">
                         {busy
-                          ? "Saving…"
+                          ? "Waiting for your account…"
                           : uncertain
-                            ? "Check account"
-                            : remote
-                              ? unchanged
-                                ? "Saved to account"
-                                : "Update comparison"
-                              : "Save to account"}
-                      </button>
-                      {saved && (
-                        <button
-                          type="button"
-                          disabled={busy || uncertain}
-                          className="min-h-11 text-xs font-semibold text-slate-600 underline underline-offset-2"
-                          onClick={() => void persist(null)}
-                        >
-                          {remote ? "Forget account comparison" : "Forget device comparison"}
-                        </button>
-                      )}
+                            ? "Keep a copy of any unsaved prices before reloading."
+                            : !pair.every((p) => p.createdAt)
+                              ? "Missing save date. You can compare these plots for this visit only."
+                              : newWarning
+                                ? "A size warning was found here. Update the comparison to save it across devices."
+                                : remote
+                                  ? unchanged
+                                    ? "Reopen this pair and prices on any device signed in to your account. Forgetting the comparison keeps both plots."
+                                    : "Updating replaces the pair and prices on all your devices. Unsaved edits clear on close."
+                                  : saved
+                                    ? "Save this device’s comparison to your account to open it elsewhere."
+                                    : "Save one pair and both optional prices to your account. Unsaved edits clear on close."}
+                      </p>
+                      {failureNotice}
                     </div>
-                    <p role="status" className="mt-1 text-xs leading-5 text-slate-600">
-                      {busy
-                        ? "Waiting for your account…"
-                        : uncertain
-                          ? "Keep a copy of any unsaved prices before reloading."
-                          : !pair.every((p) => p.createdAt)
-                            ? "Missing save date. You can compare these plots for this visit only."
-                            : newWarning
-                              ? "A size warning was found here. Update the comparison to save it across devices."
-                              : remote
-                                ? unchanged
-                                  ? "Reopen this pair and prices on any device signed in to your account. Forgetting the comparison keeps both plots."
-                                  : "Updating replaces the pair and prices on all your devices. Unsaved edits clear on close."
-                                : saved
-                                  ? "Save this device’s comparison to your account to open it elsewhere."
-                                  : "Save one pair and both optional prices to your account. Unsaved edits clear on close."}
-                    </p>
-                    {failureNotice}
-                  </div>
-                )}
-                <p className="mb-3 text-xs leading-5 text-slate-600">
-                  {!owner && "Prices clear on closing. "}Check sizes against the survey diagrams.
-                </p>
-                {row("Plot match", (plot) => (
-                  <strong>{plot.identity}</strong>
-                ))}
-                {row("Investigation", (plot) => plot.progress)}
-                {row("What to check next", (plot) => plot.nextCheck)}
-                {row("Parcel reference", (plot) => (
-                  <span className="text-xs text-slate-600">{plot.id}</span>
-                ))}
+                  )}
+                </BuyerComparison>
               </div>
             ) : (
-              <p role="alert" className="p-4">
-                The saved list changed. Close and select two plots again.
-              </p>
+              choosing === null && (
+                <p role="alert" className="p-4">
+                  The saved list changed. Close and select two plots again.
+                </p>
+              )
             )}
             {choosing === null && pair && (
-              <div className="grid shrink-0 grid-cols-2 gap-3 border-t bg-white px-4 pb-[max(.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-6">
-                {pair.map((plot, i) => (
-                  <a
-                    key={plot.id}
-                    href={busy ? undefined : plot.href}
-                    aria-disabled={busy}
-                    onClick={
-                      busy
-                        ? undefined
-                        : onOpen
-                          ? (e) => {
-                              e.preventDefault();
-                              dialog.current?.close();
-                              onOpen(plot);
-                            }
-                          : undefined
-                    }
-                    className="flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-full bg-[#102839] px-1 text-xs font-semibold text-white hover:bg-[#17475b] sm:text-sm"
-                  >
-                    <MapPin size={14} className="text-[#ff9a54]" />
-                    Investigate {i ? "B" : "A"}
-                  </a>
-                ))}
+              <div className="grid shrink-0 grid-cols-2 gap-x-3 gap-y-1 border-t bg-white px-4 pb-[max(.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-6">
+                {owner ? (
+                  <div className="col-span-2 flex items-center justify-between gap-2">
+                    <span role="status" className="text-xs leading-4 text-slate-600">
+                      {uncertain
+                        ? "Save not confirmed. See Costs."
+                        : !current
+                          ? "Check both entries in Costs."
+                          : remote && unchanged
+                            ? "Pair and prices saved"
+                            : newWarning
+                              ? remote
+                                ? "Replaces pair · includes size warning"
+                                : "Save with size warning"
+                              : remote
+                                ? "Replaces your saved pair"
+                                : "Keep this pair and prices"}
+                    </span>
+                    <button
+                      type="button"
+                      className="inline-flex shrink-0 min-h-11 items-center gap-2 rounded-full bg-teal-800 px-4 text-xs font-bold text-white disabled:bg-slate-100 disabled:text-slate-700"
+                      disabled={busy || uncertain || !current || (!!remote && unchanged)}
+                      onClick={() => void persist(current)}
+                    >
+                      {busy
+                        ? "Saving…"
+                        : uncertain
+                          ? "Check account"
+                          : remote
+                            ? unchanged
+                              ? "Saved to account"
+                              : "Update comparison"
+                            : "Save to account"}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="col-span-2 text-xs">Leaving clears these prices.</p>
+                )}
+                {leaving && !unchanged ? (
+                  <>
+                    <p role="status" className="col-span-2 text-xs text-amber-900">
+                      Leaving for {pair.find((p) => p.id === leaving)?.title} will discard unsaved
+                      changes.
+                    </p>
+                    <button
+                      type="button"
+                      className="min-h-11 text-sm font-bold underline"
+                      onClick={() => setLeaving(null)}
+                    >
+                      Keep comparing
+                    </button>
+                    {pair
+                      .filter((p) => p.id === leaving)
+                      .map((plot) => (
+                        <a
+                          key={plot.id}
+                          className="flex min-h-11 items-center justify-center rounded-full bg-[#102839] px-1 text-center text-xs font-semibold text-white"
+                          href={busy ? undefined : plot.href}
+                          onClick={
+                            onOpen && !busy
+                              ? (e) => {
+                                  e.preventDefault();
+                                  dialog.current?.close();
+                                  onOpen(plot);
+                                }
+                              : undefined
+                          }
+                        >
+                          Open without saving
+                        </a>
+                      ))}
+                  </>
+                ) : (
+                  pair.map((plot, i) => (
+                    <a
+                      key={plot.id}
+                      href={busy ? undefined : plot.href}
+                      aria-disabled={busy}
+                      onClick={
+                        busy
+                          ? undefined
+                          : !unchanged && (!!owner || pair.some((p) => !!prices[p.id]))
+                            ? (e) => {
+                                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                                  e.preventDefault();
+                                  setLeaving(plot.id);
+                                }
+                              }
+                            : onOpen
+                              ? (e) => {
+                                  e.preventDefault();
+                                  dialog.current?.close();
+                                  onOpen(plot);
+                                }
+                              : undefined
+                      }
+                      className="flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-full bg-[#102839] px-1 text-xs font-semibold text-white hover:bg-[#17475b] sm:text-sm"
+                    >
+                      <MapPin size={14} className="text-[#ff9a54]" />
+                      Investigate {i ? "B" : "A"}
+                    </a>
+                  ))
+                )}
               </div>
             )}
           </div>
@@ -643,7 +614,9 @@ function PlotPicker({
   const choices = plots.filter(
     (p) =>
       p.id !== other?.id &&
-      [p.title, p.place, p.id].some((value) => value.toLowerCase().includes(needle)),
+      [p.title, p.place, p.id, p.address ?? "", p.erf != null ? "erf " + p.erf : ""].some((value) =>
+        value.toLowerCase().includes(needle),
+      ),
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-slate-50">
@@ -668,7 +641,7 @@ function PlotPicker({
           </p>
         ) : (
           <p className="mb-3 text-sm text-slate-600">
-            Pick two different plots to see them side by side.
+            Pick plot A, then plot B. Compare land, costs and what to check before you buy.
           </p>
         )}
         <label className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 focus-within:ring-2 focus-within:ring-teal-700">
@@ -679,7 +652,7 @@ function PlotPicker({
             value={filter}
             autoComplete="off"
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Erf number, town or parcel code"
+            placeholder="Erf, street, town or parcel code"
             className="min-w-0 flex-1 text-base outline-none"
           />
         </label>

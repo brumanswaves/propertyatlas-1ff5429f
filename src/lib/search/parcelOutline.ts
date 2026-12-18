@@ -30,7 +30,11 @@ export function outlineFor(parcel: IndexedOfficialParcel) {
     g.coordinates.length !== 1
   )
     return null;
-  const ring = g.coordinates[0];
+  const shape = outlineFromRing(g.coordinates[0]);
+  return shape?.measurable ? shape : null;
+}
+
+export function outlineFromRing(ring: unknown) {
   if (
     !isValidParcelRing(ring) ||
     ring.length < 4 ||
@@ -59,14 +63,30 @@ export function outlineFor(parcel: IndexedOfficialParcel) {
     top = Math.min(...ys),
     width = Math.max(...xs) - left,
     height = Math.max(...ys) - top;
-  if (area < 1 || Math.min(...lengths) < 0.5 || Math.max(width, height) > 2000) return null;
+  if (area < 1 || Math.min(...lengths) <= 0 || Math.max(width, height) > 2000) return null;
   const scale = Math.min(220 / width, 124 / height);
   return {
     area,
+    // A very short map edge may be a genuine vertex. Keep it in the drawing,
+    // but do not offer individual measurements in that case.
+    measurable: Math.min(...lengths) >= 0.5,
+    edges: ring.slice(1).map((b, i) => [ring[i].join(","), b.join(",")].sort().join("|")),
     lengths,
+    scale,
     xy: points.map((p) => ({
       x: 150 + (p.x - left - width / 2) * scale,
       y: 84 + (p.y - top - height / 2) * scale,
     })),
   };
+}
+
+export type ComparisonOutline = NonNullable<ReturnType<typeof outlineFromRing>>;
+export function shareMappedEdge(a?: ComparisonOutline | null, b?: ComparisonOutline | null) {
+  if (
+    !a ||
+    !b ||
+    (a.edges.length === b.edges.length && a.edges.every((edge) => b.edges.includes(edge)))
+  )
+    return false;
+  return a.edges.some((edge, i) => a.lengths[i] >= 1 && b.edges.includes(edge));
 }

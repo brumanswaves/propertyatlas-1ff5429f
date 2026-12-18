@@ -1,3 +1,5 @@
+import { Link } from "@tanstack/react-router";
+import { compareFromMap } from "@/lib/workbench/compareSavedPlots";
 import { useEffect, useRef, useState } from "react";
 import { Bookmark, BookmarkCheck, LoaderCircle } from "lucide-react";
 import { buildSavedParcelMapHref } from "@/lib/parcels/officialParcelId";
@@ -67,16 +69,27 @@ export function MapPlotSave({
     );
   if (state === "saved" || state === "existing")
     return (
-      <a
-        href="/dashboard"
+      <Link
+        to="/dashboard"
+        hash="compare-plot"
+        onClick={(event) => {
+          if (
+            event.button === 0 &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            !event.shiftKey
+          )
+            compareFromMap(owner, parcel.id);
+        }}
         className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-full bg-[#def5ec] px-1 text-xs font-semibold leading-tight text-[#085b46]"
       >
         <BookmarkCheck size={17} />
         <span role="status">
           {state === "existing" ? "Already saved" : "Saved"}
-          <span className="block underline underline-offset-2">My Properties</span>
+          <span className="block underline underline-offset-2">Compare in My Properties</span>
         </span>
-      </a>
+      </Link>
     );
   return (
     <button type="button" className={action} onClick={save} disabled={state === "busy"}>

@@ -1,11 +1,10 @@
+import { KougaSection } from "../KougaParcelCheck";
+import type { useKougaCheck } from "../useKougaCheck";
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, MapPin, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import type { NormalizedOfficialParcel } from "@/lib/parcels/officialParcelId";
-import {
-  browserScopedParcelKey,
-  updateErfWorkspaceState,
-} from "@/lib/workbench/erfWorkspaceState";
+import { browserScopedParcelKey, updateErfWorkspaceState } from "@/lib/workbench/erfWorkspaceState";
 import { useSavedMarketEvidence } from "@/features/marketEvidence/hooks/useSavedMarketEvidence";
 import { useSharedInvestigationScope } from "@/lib/investigation/sharedInvestigationContext";
 import {
@@ -18,6 +17,7 @@ import { useAddressSuggestions } from "@/features/marketEvidence/hooks/useAddres
 import type { AddressCandidate, MarketAddressIntelligence } from "@/features/marketEvidence/types";
 
 interface AddAddressStepProps {
+  municipalCheck?: ReturnType<typeof useKougaCheck>;
   parcel: NormalizedOfficialParcel;
   userId: string | null;
   onContinue: () => void;
@@ -79,7 +79,14 @@ function buildParcelAddressSuggestion(parcel: NormalizedOfficialParcel): Address
   });
 }
 
-export function AddAddressStep({ parcel, userId, onContinue }: AddAddressStepProps) {
+export function AddAddressStep({
+  parcel,
+  userId,
+  onContinue,
+  municipalCheck,
+}: AddAddressStepProps) {
+  const code = municipalCheck?.codes[0];
+  const streets = (code && municipalCheck?.leads[code]?.addresses) || [];
   const shared = useSharedInvestigationScope(parcel.id);
   const { loading, marketAddressIntelligence, saveMarketAddressIntelligence } =
     useSavedMarketEvidence(parcel.id);
@@ -212,10 +219,16 @@ export function AddAddressStep({ parcel, userId, onContinue }: AddAddressStepPro
           }),
         );
       }
-      if (!shared) updateErfWorkspaceState(parcel.id, {
-        marketAddressSaved: true,
-        dirty: true,
-      }, undefined, userId);
+      if (!shared)
+        updateErfWorkspaceState(
+          parcel.id,
+          {
+            marketAddressSaved: true,
+            dirty: true,
+          },
+          undefined,
+          userId,
+        );
       onContinue();
     } finally {
       setSaving(false);
@@ -246,6 +259,37 @@ export function AddAddressStep({ parcel, userId, onContinue }: AddAddressStepPro
           )}
         </div>
       </section>
+
+      {streets.length > 0 ? (
+        <section className="space-y-2 rounded-xl border border-teal-800/20 bg-teal-50/60 p-3 text-sm">
+          <h4 className="font-bold">Street suggestions from Kouga</h4>
+          <p>
+            {streets.length > 1 ? "Several streets match. Confirm the entrance first. " : ""}
+            Check against a rates bill or the listing. This fills in the street only.
+          </p>
+          {streets.map((street) => (
+            <button
+              key={street}
+              type="button"
+              disabled={loading || saving || streetAddress === street}
+              onClick={() => {
+                setTypedQuery("");
+                setStreetAddress(street);
+              }}
+              className="block min-h-11 w-full rounded-lg border border-teal-800/20 bg-white p-2 text-left font-semibold text-teal-900 disabled:opacity-60"
+            >
+              {streetAddress === street
+                ? "In form"
+                : streetAddress.trim()
+                  ? "Replace street with"
+                  : "Use"}{" "}
+              {street}
+            </button>
+          ))}
+        </section>
+      ) : (
+        municipalCheck && <KougaSection check={municipalCheck} />
+      )}
 
       <section className="rounded-[1.25rem] border border-[#0D1B2A]/10 bg-white p-4">
         <div className="grid gap-4 md:grid-cols-2">
@@ -407,8 +451,9 @@ export function AddAddressStep({ parcel, userId, onContinue }: AddAddressStepPro
           </div>
         ) : (
           <p className="mt-3 text-sm text-[#0D1B2A]/58">
-            No address suggestion is available yet. Enter the working address manually or use the
-            map.
+            {streets.length
+              ? "See the Kouga suggestions above or search the map."
+              : "No other address suggestion is available yet. Enter the working address manually or use the map."}
           </p>
         )}
         {mapSuggestionError ? (

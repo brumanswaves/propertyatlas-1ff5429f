@@ -1,3 +1,7 @@
+import { canonicalAreaM2 } from "@/lib/evidence/parcelArea";
+import { kougaCode } from "@/lib/providers/kougaParcelCheck";
+import { KougaSection } from "../KougaParcelCheck";
+import { useKougaCheck } from "../useKougaCheck";
 import type { ReactNode } from "react";
 import type { NormalizedOfficialParcel } from "@/lib/parcels/officialParcelId";
 import type { ErfStrategyScenario, ErfWorkspaceState } from "@/lib/workbench/erfWorkspaceState";
@@ -51,7 +55,24 @@ interface InvestigationJourneyProps {
   ) => void;
 }
 
-export function InvestigationJourney({
+// Keep an optional municipal read within this buyer and parcel while moving between steps.
+// The order review workspace uses its own controls and never mounts this check.
+export function InvestigationJourney(props: InvestigationJourneyProps) {
+  const { parcel, userId, workspaceState } = props;
+  const code =
+    workspaceState.identityStatus !== "uncertain" &&
+    parcel.source === "csg" &&
+    !parcel.rawProperties?.propertyatlas_test_geometry &&
+    parcel.rawProperties?.propertyatlas_fallback !== "test"
+      ? kougaCode(parcel.id, parcel.portion, parcel.erfNumber)
+      : null;
+  return (
+    <BuyerJourneySteps key={JSON.stringify([userId, parcel.id, code])} {...props} code={code} />
+  );
+}
+
+function BuyerJourneySteps({
+  code,
   parcel,
   userId,
   workspaceState,
@@ -70,7 +91,15 @@ export function InvestigationJourney({
   onSelectStep,
   onSkipStep,
   onOpenExpertWorkspace,
-}: InvestigationJourneyProps) {
+}: InvestigationJourneyProps & { code: string | null }) {
+  const check = useKougaCheck([
+    {
+      code,
+      title: "Erf " + (parcel.erfNumber ?? "details"),
+      area: canonicalAreaM2(parcel.rawProperties) ?? null,
+    },
+  ]);
+  const lead = code ? check.leads[code] : undefined;
   const planningInvestigationJob = buildPlanningInvestigationJob({
     property: {
       parcelId: parcel.id,
@@ -102,13 +131,19 @@ export function InvestigationJourney({
           <ConfirmPropertyStep
             parcel={parcel}
             workspaceState={workspaceState}
-            mapSlot={mapSlot}
+            mapSlot={
+              <>
+                {mapSlot}
+                <KougaSection check={check} />
+              </>
+            }
             onConfirm={onConfirmIdentity}
             onFlagUncertain={onFlagIdentityUncertain}
             onBackToMap={onBackToMap}
           />
         ) : activeStep.id === "add-address" ? (
           <AddAddressStep
+            municipalCheck={check}
             parcel={parcel}
             userId={userId}
             onContinue={() => onSelectStep("sg-diagram")}
@@ -127,6 +162,20 @@ export function InvestigationJourney({
           />
         ) : activeStep.id === "zoning" ? (
           <div className="space-y-4">
+            {lead ? (
+              <p className="rounded-xl bg-teal-50 p-3 text-sm text-teal-950">
+                {lead.zone ? (
+                  <>
+                    Kouga map suggestion · <b>{lead.zone}</b>.{" "}
+                  </>
+                ) : (
+                  "Kouga did not give a clear zoning match. "
+                )}
+                Ask the municipality for written confirmation before relying on this for plans.
+              </p>
+            ) : (
+              <KougaSection check={check} />
+            )}
             <GuidedZoningStep parcel={parcel} onContinue={() => onSelectStep("property-checks")} />
             <details>
               <summary className="min-h-11 cursor-pointer text-sm font-semibold">

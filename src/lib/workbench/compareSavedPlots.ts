@@ -17,6 +17,11 @@ export interface ComparePlot {
   progress: string;
   nextCheck: string;
   href: string;
+  sizeDisputed?: boolean;
+  address?: string;
+  summary?: DashboardProgress;
+  publicCode?: string;
+  erf?: string | number | null;
 }
 
 export function savedPlotArea(row: DashboardMetadata, identityUncertain = false) {
@@ -93,6 +98,17 @@ export function comparisonPlot(
     createdAt: row.created_at,
     title,
     href,
+    summary: progress,
+    erf: row.erfNumber ?? row.erf,
+    address: !uncertain && typeof row.address === "string" ? row.address.trim() : undefined,
+    publicCode:
+      !uncertain &&
+      row.sizeSource === "csg" &&
+      row.sizeParcelId === row.parcel_id &&
+      !row.sizeTest &&
+      row.sizeFallback !== "test"
+        ? row.parcel_id
+        : undefined,
     place: place || "Location unknown",
     portion: row.portion == null || !String(row.portion).trim() ? null : String(row.portion),
     area,
@@ -151,7 +167,7 @@ export function compareFigures(
     const input = prices[plot.id] ?? "";
     const amount = askingPrice(input);
     const rate =
-      amount != null && plot.area != null && plot.area > 0
+      amount != null && !plot.sizeDisputed && plot.area != null && plot.area > 0
         ? Math.round((amount / plot.area) * 100) / 100
         : null;
     return {
@@ -161,7 +177,7 @@ export function compareFigures(
     };
   });
   const delta =
-    left.area != null && right.area != null
+    !left.sizeDisputed && !right.sizeDisputed && left.area != null && right.area != null
       ? Math.round((left.area - right.area) * 100) / 100
       : null;
   const difference =
@@ -172,4 +188,17 @@ export function compareFigures(
   const rateDifference =
     a.rate !== null && b.rate !== null ? Math.round((a.rate - b.rate) * 100) / 100 : null;
   return { figures, delta, difference, rateDifference };
+}
+
+// In-tab handoff only. Neither the plot nor the signed-in account goes into the URL.
+let pendingPlot: { owner: string; id: string; until: number } | null = null;
+export function compareFromMap(owner: string, id: string) {
+  pendingPlot = { owner, id, until: Date.now() + 30000 };
+}
+export function takeMapPlot(owner: string, plots: ComparePlot[]) {
+  const target = pendingPlot;
+  pendingPlot = null;
+  if (!target || target.owner !== owner || Date.now() > target.until || plots.length < 2) return;
+  const matches = plots.filter((p) => p.id === target.id);
+  if (matches.length === 1) return matches[0].id;
 }

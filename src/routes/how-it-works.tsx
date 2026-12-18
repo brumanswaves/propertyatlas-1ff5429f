@@ -52,7 +52,7 @@ const STEPS = [
   {
     icon: ClipboardCheck,
     title: "Save and compare plots",
-    text: "Tap Save plot. In My Properties, choose Compare plots, pick A and B and add asking prices if you know them. Save to account to reopen the pair on another device.",
+    text: "Save two plots, then tap Compare in My Properties. With more than two saved, pick the other plot. Check Land for outlines, Costs for asking prices and Before you buy for questions to take to the agent. Tap Save to account to reopen the pair and prices on another device.",
   },
   {
     icon: FileSearch2,
