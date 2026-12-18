@@ -11,7 +11,6 @@ import {
 } from "@/data/properties";
 import { AlertTriangle } from "lucide-react";
 import {
-  extractOfficialFeatureIdentity,
   isOfficialPointParcelId,
   officialFeatureMatchesSavedParcelId,
   type OfficialFeatureLayer,
@@ -339,43 +338,10 @@ function findMatchingSearchHighlightFeature(
     lat: request.lngLat[1],
     zoom: 18,
   };
-  const idMatch = findMatchingOfficialReopenFeature(map, reopenLikeRequest);
-  if (idMatch) return idMatch;
-
-  const candidates = queryOfficialReopenFeatures(map, reopenLikeRequest);
-  return (
-    candidates.find(({ feature, layer }) => {
-      const identity = extractOfficialFeatureIdentity(
-        layer,
-        (feature.properties ?? {}) as Record<string, unknown>,
-      );
-      if (request.lpi && identity.lpi === request.lpi) return true;
-      if (request.parcelKey && identity.parcelKey === request.parcelKey) return true;
-      if (!request.erf || identity.erfNumber !== request.erf) return false;
-      if ((identity.portion ?? "0") !== (request.portion ?? "0")) return false;
-
-      const context = [
-        identity.municipality,
-        identity.province,
-        feature.properties?.MIN_REGION,
-        feature.properties?.MINOR_REGION,
-        feature.properties?.MAJ_REGION,
-        feature.properties?.MAJOR_REGION,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      const requestedContext = [request.town, request.municipality, request.province]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return Boolean(
-        requestedContext &&
-        context &&
-        requestedContext.split(/\s+/).some((term) => context.includes(term)),
-      );
-    }) ?? null
-  );
+  // A name or a matching province cannot identify a particular stand.
+  return isOfficialPointParcelId(request.id)
+    ? null
+    : findMatchingOfficialReopenFeature(map, reopenLikeRequest);
 }
 
 function webglSupported(): boolean {
@@ -1775,12 +1741,8 @@ export function MapCanvas({
       return;
     }
 
-    let cancelled = false;
-    let timer: number | null = null;
-    let moveEndHandler: (() => void) | null = null;
-    let attempts = 0;
-    const maxAttempts = 14;
-
+    // Frame once per user search. Every moveend reloads the outlines, so
+    // framing again on data arrival would immediately invalidate the hit layer.
     clearOfficialSelectedFeature(map);
     onSearchHighlightStatus?.("searching");
     if (searchHighlightOfficialParcel.bounds) {
@@ -1803,10 +1765,28 @@ export function MapCanvas({
     searchHighlightMarkerRef.current?.remove();
     const el = document.createElement("div");
     el.className = "pa-pulse-marker";
+    el.style.pointerEvents = "none";
     el.title = `${searchHighlightOfficialParcel.title} search result`;
     searchHighlightMarkerRef.current = new mapboxgl.Marker({ element: el, anchor: "center" })
       .setLngLat(searchHighlightOfficialParcel.lngLat)
       .addTo(map);
+
+    return () => {
+      searchHighlightMarkerRef.current?.remove();
+      searchHighlightMarkerRef.current = null;
+      overlayRef.current?.highlight(null);
+      clearOfficialSelectedFeature(map);
+    };
+  }, [ready, searchHighlightOfficialParcel, clearOfficialSelectedFeature, onSearchHighlightStatus]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !searchHighlightOfficialParcel) return;
+    let cancelled = false;
+    let timer: number | null = null;
+    let moveEndHandler: (() => void) | null = null;
+    let attempts = 0;
+    const maxAttempts = 14;
 
     const schedule = (delay: number) => {
       if (timer !== null) window.clearTimeout(timer);
@@ -1834,6 +1814,7 @@ export function MapCanvas({
         })
       ) {
         if (attempts < maxAttempts) schedule(300);
+        else onSearchHighlightStatus?.("fallback");
         return;
       }
 
@@ -1842,6 +1823,26 @@ export function MapCanvas({
         return;
       }
 
+      // Highlight the same full, current polygon used for tap validation.
+      // A tile fragment or the search marker alone must never authorize a save.
+      if (searchHighlightOfficialParcel.layer === "csg-parcels") {
+        const drawn =
+          layers.csgParcels &&
+          overlayRef.current?.exact(
+            officialFeaturesRef.current["csg-parcels"],
+            searchHighlightOfficialParcel.id,
+          );
+        if (drawn) {
+          overlayRef.current?.highlight(drawn.geometry);
+          searchHighlightMarkerRef.current?.remove();
+          searchHighlightMarkerRef.current = null;
+          onSearchHighlightStatus?.("highlighted");
+          return;
+        }
+        if (attempts < maxAttempts) schedule(300);
+        else onSearchHighlightStatus?.("fallback");
+        return;
+      }
       const match = findMatchingSearchHighlightFeature(map, searchHighlightOfficialParcel);
       if (
         match?.feature.id !== undefined &&
@@ -1866,7 +1867,7 @@ export function MapCanvas({
       onSearchHighlightStatus?.("fallback");
     };
 
-    schedule(300);
+    resolve();
 
     return () => {
       cancelled = true;

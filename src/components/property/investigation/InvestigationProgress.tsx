@@ -7,7 +7,8 @@ interface InvestigationProgressProps {
 }
 
 export function InvestigationProgress({ steps }: InvestigationProgressProps) {
-  const completed = steps.filter((step) => step.complete).length;
+  const completed = steps.filter((step) => step.complete && !step.skipped).length;
+  const skipped = steps.filter((step) => step.skipped).length;
   const current = steps.find((step) => step.current) ?? steps[0];
   const percent = Math.round((completed / Math.max(1, steps.length)) * 100);
 
@@ -16,18 +17,18 @@ export function InvestigationProgress({ steps }: InvestigationProgressProps) {
       className="rounded-[1.35rem] border border-white/10 bg-[#0D1B2A] p-4 text-white shadow-[0_24px_64px_-42px_rgba(13,27,42,0.9)] md:p-5"
       aria-label="Guided investigation progress"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col gap-1">
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FFB86B]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-[0.13em] text-[#FFB86B]">
             Guided Investigation
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium normal-case tracking-normal text-white/90">
+              {completed > 0 && <CheckCircle2 className="size-4 text-emerald-300" />}
+              {completed} complete{skipped > 0 && ` · ${skipped} skipped`}
+            </span>
           </div>
-          <h2 className="mt-1 text-xl font-semibold tracking-tight md:text-2xl">
+          <h2 aria-live="polite" className="mt-1 text-xl font-semibold tracking-tight md:text-2xl">
             Step {current.index} of {steps.length}: {current.label}
           </h2>
-        </div>
-        <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.08] px-3 py-1.5 text-xs font-semibold text-white/76">
-          <CheckCircle2 className="h-4 w-4 text-emerald-300" />
-          {completed} complete
         </div>
       </div>
       <div
@@ -36,7 +37,7 @@ export function InvestigationProgress({ steps }: InvestigationProgressProps) {
         aria-valuemin={0}
         aria-valuemax={100}
         aria-label="Guided investigation completion"
-        className="mt-4 h-2 overflow-hidden rounded-full bg-white/10"
+        className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"
       >
         <div
           className={cn(

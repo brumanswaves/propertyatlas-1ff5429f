@@ -1,5 +1,14 @@
-import { useCallback, useMemo, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, Columns2, ChevronDown, MapPin, X } from "lucide-react";
+import {
+  useCallback,
+  useImperativeHandle,
+  type Ref,
+  useMemo,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { ArrowRight, Columns2, ChevronDown, Search, Check, MapPin, X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import {
   areaText,
@@ -23,15 +32,19 @@ export function PlotComparison({
   plots,
   savedCount,
   onOpen,
+  startFromCard,
 }: {
   account: ComparisonAccount;
   owner?: string;
   plots: ComparePlot[];
   savedCount: number;
   onOpen?: (plot: ComparePlot) => void;
+  startFromCard?: Ref<(id: string) => void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
+  const [choosing, setChoosing] = useState<0 | 1 | null>(null);
+  const [filter, setFilter] = useState("");
   const [selection, setSelection] = useState<string[]>([]);
   const [prices, setPrices] = useState<Record<string, string>>({});
   const { saved, remote, status } = account;
@@ -72,22 +85,41 @@ export function PlotComparison({
     );
 
   // Recheck the current list first. The return link contains no comparison data.
-  const start = useCallback(() => {
-    if (plots.length < 2) return;
-    expected.current = saved;
-    setUnavailable(false);
-    setSelection(restore?.ids ?? [plots[0].id, plots[1].id]);
-    setPrices(restore?.prices ?? {});
-    setFailure("");
-    setOpen(true);
-    dialog.current?.showModal();
-  }, [plots, restore, saved]);
+  const start = useCallback(
+    (first?: string) => {
+      if (plots.length < 2) return;
+      expected.current = saved;
+      setUnavailable(false);
+      const ids = first && plots.some((p) => p.id === first) ? [first] : (restore?.ids ?? []);
+      setSelection(ids);
+      setChoosing(ids.length === 2 ? null : ids.length === 1 ? 1 : 0);
+      setFilter("");
+      setPrices(restore?.prices ?? {});
+      setFailure("");
+      setOpen(true);
+      dialog.current?.showModal();
+    },
+    [plots, restore, saved],
+  );
   const requested = useRef(false);
-  const opening = useRef(false);
+  const opening = useRef<{ first?: string } | null>(null);
+  function launch(first?: string) {
+    if (uncertain) {
+      document.getElementById("comparison-alert")?.scrollIntoView({ block: "center" });
+      return;
+    }
+    if (busy || open || status === "loading" || status === "failed") return;
+    if (!owner) return start(first);
+    // Recheck the current account revision before using any saved prices.
+    opening.current = { first };
+    account.reload();
+  }
+  useImperativeHandle(startFromCard, () => launch);
   useEffect(() => {
     if (status === "ready" && opening.current) {
-      opening.current = false;
-      start();
+      const { first } = opening.current;
+      opening.current = null;
+      start(first);
       return;
     }
     if (status !== "ready" || requested.current || !owner || window.location.hash !== "#comparison")
@@ -149,7 +181,7 @@ export function PlotComparison({
     }
   }
   const failureNotice = failure && (
-    <div role="alert" className="mt-2 text-sm text-red-800">
+    <div id="comparison-alert" role="alert" className="mt-2 text-sm text-red-800">
       {failure}
       {uncertain && (
         <button
@@ -260,20 +292,15 @@ export function PlotComparison({
       <button
         disabled={busy || uncertain}
         type="button"
-        onClick={() => {
-          if (!owner) {
-            start();
-            return;
-          }
-          // Another device may have edited the pair while this list stayed open.
-          opening.current = true;
-          account.reload();
-        }}
+        onClick={() => launch()}
         className="mt-4 flex min-h-12 w-full items-center justify-between gap-3 rounded-2xl bg-[#102839] px-4 py-3 text-left text-white shadow-sm hover:bg-[#16415a] sm:max-w-md"
       >
         <Columns2 className="size-5 text-[#ff974c]" />
         <span className="min-w-0 flex-1 font-semibold">
           Compare plots
+          {!restore && (
+            <small className="block font-normal text-teal-100">Choose two saved plots</small>
+          )}
           {restore && (
             <small className="block truncate text-xs font-normal text-teal-100">
               {remote ? "Account" : "This device"} ·{" "}
@@ -295,6 +322,8 @@ export function PlotComparison({
           setOpen(false);
           setPrices({});
           setSelection([]);
+          setChoosing(null);
+          setFilter("");
           if (!uncertain) setFailure("");
         }}
         className="fixed inset-0 m-auto h-dvh max-h-dvh w-full max-w-2xl overflow-hidden bg-white p-0 text-[#112739] shadow-2xl backdrop:bg-slate-950/60 sm:h-[min(92dvh,55rem)] sm:rounded-3xl"
@@ -319,50 +348,61 @@ export function PlotComparison({
                   <X size={20} />
                 </button>
               </div>
-              <div className="mt-3 grid grid-cols-2 gap-x-3">
-                {pair?.map((plot, i) => (
-                  <label
-                    key={i}
-                    className="relative flex min-h-12 min-w-0 items-center gap-1.5 rounded-xl bg-white px-2 text-[#0d2335] focus-within:ring-2 focus-within:ring-orange-400"
-                  >
-                    <span
-                      className={
-                        "grid size-6 shrink-0 place-items-center rounded-full text-xs font-bold " +
-                        (i ? "bg-teal-100 text-teal-900" : "bg-orange-100 text-orange-900")
-                      }
-                    >
-                      {i ? "B" : "A"}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-sm font-bold">{plot.title}</span>
-                    <ChevronDown size={15} />
-                    <select
-                      disabled={busy}
-                      aria-label={"Choose plot " + (i ? "B" : "A")}
-                      value={plot.id}
-                      className="absolute inset-0 size-full cursor-pointer opacity-0"
-                      onChange={(e) => {
-                        const next = e.currentTarget.value;
-                        if (next !== pair[1 - i].id)
-                          setSelection((old) => old.map((id, index) => (index === i ? next : id)));
+              {choosing === null && (
+                <div className="mt-2 grid grid-cols-2 gap-3">
+                  {pair?.map((plot, i) => (
+                    <button
+                      key={plot.id}
+                      type="button"
+                      disabled={busy || uncertain}
+                      aria-label={`Change plot ${i ? "B" : "A"}, ${plot.title}`}
+                      onClick={() => {
+                        setChoosing(i ? 1 : 0);
+                        setFilter("");
                       }}
+                      className="flex min-h-14 min-w-0 items-center justify-between gap-1 rounded-xl bg-white px-3 py-2 text-left text-[#0d2335]"
                     >
-                      {plots.map((option) => (
-                        <option
-                          key={option.id}
-                          value={option.id}
-                          disabled={option.id === pair[1 - i].id}
-                        >
-                          {option.title} · {option.place} ·{" "}
-                          {option.portion != null ? "Portion " + option.portion : "Portion unknown"}{" "}
-                          · {option.id}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
-              </div>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold text-teal-800">
+                          Plot {i ? "B" : "A"} · Change
+                        </span>
+                        <strong className="block truncate text-sm">{plot.title}</strong>
+                      </span>
+                      <ChevronDown className="shrink-0" size={16} />
+                    </button>
+                  ))}
+                </div>
+              )}
             </header>
-            {pair && values ? (
+            {choosing !== null ? (
+              <PlotPicker
+                plots={plots}
+                slot={choosing}
+                selected={active}
+                filter={filter}
+                setFilter={setFilter}
+                saved={saved}
+                onBack={
+                  pair
+                    ? () => setChoosing(null)
+                    : choosing === 1
+                      ? () => {
+                          setSelection([]);
+                          setFilter("");
+                          setChoosing(0);
+                        }
+                      : undefined
+                }
+                onChoose={(id) => {
+                  if (selection[1 - choosing] === id) return;
+                  const next = [...selection];
+                  next[choosing] = id;
+                  setSelection(next);
+                  setFilter("");
+                  setChoosing(next.length === 2 ? null : 1);
+                }}
+              />
+            ) : pair && values ? (
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6">
                 <div className="grid grid-cols-2 gap-x-4 py-3">
                   {pair.map((plot) => (
@@ -421,9 +461,13 @@ export function PlotComparison({
                     )}
                   </>
                 ))}
-                {row("Asking price per m²", (_, i) => (
+                {row("Asking price per m²", (plot, i) => (
                   <strong className="text-base tabular-nums">
-                    {values.figures[i].rate == null ? "Unavailable" : rand(values.figures[i].rate!)}
+                    {values.figures[i].rate == null
+                      ? plot.area == null
+                        ? "Check land size"
+                        : "Enter a price"
+                      : rand(values.figures[i].rate!)}
                   </strong>
                 ))}
 
@@ -531,7 +575,7 @@ export function PlotComparison({
                 The saved list changed. Close and select two plots again.
               </p>
             )}
-            {pair && (
+            {choosing === null && pair && (
               <div className="grid shrink-0 grid-cols-2 gap-3 border-t bg-white px-4 pb-[max(.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-6">
                 {pair.map((plot, i) => (
                   <a
@@ -561,5 +605,124 @@ export function PlotComparison({
         )}
       </dialog>
     </>
+  );
+}
+
+function PlotPicker({
+  plots,
+  slot,
+  selected,
+  filter,
+  setFilter,
+  onBack,
+  onChoose,
+  saved,
+}: {
+  plots: ComparePlot[];
+  slot: 0 | 1;
+  selected: (ComparePlot | undefined)[];
+  filter: string;
+  setFilter: (value: string) => void;
+  onBack?: () => void;
+  onChoose: (id: string) => void;
+  saved: ComparisonAccount["saved"];
+}) {
+  const other = selected[1 - slot];
+  const identity = (plot: ComparePlot) => JSON.stringify([plot.title, plot.place, plot.portion]);
+  const duplicates = useMemo(() => {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const plot of plots) {
+      const key = identity(plot);
+      if (seen.has(key)) repeated.add(key);
+      seen.add(key);
+    }
+    return repeated;
+  }, [plots]);
+  const needle = filter.trim().toLowerCase();
+  const choices = plots.filter(
+    (p) =>
+      p.id !== other?.id &&
+      [p.title, p.place, p.id].some((value) => value.toLowerCase().includes(needle)),
+  );
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-slate-50">
+      <div className="border-b bg-white px-4 pb-3 pt-3 sm:px-6">
+        <div className="flex items-center justify-between gap-2">
+          <h3 aria-live="polite" className="text-lg font-bold">
+            {other ? "Choose the other plot" : "Choose your first plot"}
+          </h3>
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="min-h-11 text-sm font-bold text-teal-800 underline"
+            >
+              {selected.length === 2 ? "Back" : "Change A"}
+            </button>
+          )}
+        </div>
+        {other ? (
+          <p className="mb-2 break-words text-sm">
+            Plot {slot ? "A" : "B"} · <strong>{other.title}</strong> · {other.place}
+          </p>
+        ) : (
+          <p className="mb-3 text-sm text-slate-600">
+            Pick two different plots to see them side by side.
+          </p>
+        )}
+        <label className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 focus-within:ring-2 focus-within:ring-teal-700">
+          <Search size={16} />
+          <input
+            type="search"
+            aria-label="Filter saved plots"
+            value={filter}
+            autoComplete="off"
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Erf number, town or parcel code"
+            className="min-w-0 flex-1 text-base outline-none"
+          />
+        </label>
+      </div>
+      <div
+        key={slot}
+        className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6"
+      >
+        {!choices.length && (
+          <p role="status" className="p-3 text-sm">
+            No other saved plot matches. Try the erf number or clear the search.
+          </p>
+        )}
+        {choices.map((plot) => (
+          <button
+            type="button"
+            key={plot.id}
+            onClick={() => onChoose(plot.id)}
+            className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-teal-600 focus-visible:ring-2 focus-visible:ring-teal-800"
+          >
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+              <strong className="block text-base">{plot.title}</strong>
+              <span className="block text-sm text-slate-600">
+                {plot.place}
+                {plot.portion != null && " · Portion " + plot.portion}
+              </span>
+              <span className="block text-xs font-semibold text-teal-800">
+                {needsSizeCheck(saved, plot)
+                  ? "Check size"
+                  : plot.area == null
+                    ? plot.areaLabel
+                    : areaText(plot.area)}
+              </span>
+              {duplicates.has(identity(plot)) && (
+                <span className="block text-xs text-slate-500">{plot.id}</span>
+              )}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#0d2335] px-3 py-2 text-xs font-semibold text-white">
+              {selected[slot]?.id === plot.id && <Check size={14} />}Pick {slot ? "B" : "A"}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }

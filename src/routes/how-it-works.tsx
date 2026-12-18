@@ -1,3 +1,4 @@
+import { ordersOpen } from "@/lib/buyerJourney";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   MarketingPage,
@@ -13,8 +14,6 @@ import {
   Calculator,
   Building2,
   FileText,
-  MessageCircleQuestion,
-  ShieldCheck,
   UserCheck,
   ReceiptText,
   CheckCircle2,
@@ -47,43 +46,67 @@ export const Route = createFileRoute("/how-it-works")({
 const STEPS = [
   {
     icon: Search,
-    title: "Find and confirm the exact property",
-    text: "Search by address or erf details, review the result on the map, and open the exact official parcel. Erf numbers repeat across South Africa, so every investigation and all later evidence stay bound to one canonical parcel identity.",
+    title: "Tap a plot on the satellite map",
+    text: "Use Locate me or search for an erf. Tap inside its outline and check the number, town and portion. If the plot is unclear, zoom in before saving.",
   },
   {
     icon: ClipboardCheck,
-    title: "Start with Property Overview",
-    text: "Easy Erf opens with a read-only first look at the parcel and intelligence already available. Nothing is marked complete just because you opened the property.",
+    title: "Save and compare plots",
+    text: "Tap Save plot. In My Properties, choose Compare plots, pick A and B and add asking prices if you know them. Save to account to reopen the pair on another device.",
   },
   {
     icon: FileSearch2,
-    title: "Build or review the evidence",
-    text: "Guided Investigation works through address, SG and cadastral material, title or paid reports, planning position, property checks and other evidence. Verified facts, working conclusions, assumptions and missing information remain distinct.",
+    title: "Check the property details",
+    text: "Open the plot and choose Investigate this property. Guided Investigation takes you through the address, survey diagram, title, zoning and site checks. Skip missing items and return to them later.",
   },
   {
     icon: Calculator,
     title: "Run the numbers",
-    text: "Market Evidence and Strategy use deterministic calculators with visible inputs and assumptions for acquisition costs, development feasibility, maximum offer, resale, rental and sensitivity scenarios.",
+    text: "Add listings or recent sales. Pick a strategy and enter your costs. Keep estimates separate from confirmed amounts.",
   },
   {
     icon: Building2,
     title: "Explore Site Potential",
-    text: "Site Potential converts the best available parcel geometry, planning controls and explicit assumptions into a deterministic build envelope and street-side build-line view. It is not a generated house design or an approved plan.",
+    text: "Site Potential shows where a building might fit. The deterministic build envelope and street-side build-line view depend on the boundaries, planning controls and assumptions you use. Check with the municipality before relying on them.",
   },
   {
     icon: FileText,
-    title: "Keep one living Easy Erf Report",
-    text: "The same report improves as the investigation improves. It brings together property identity, evidence, planning, risks, Market Evidence, Strategy and Site Potential, then shows what still needs verification.",
+    title: "Review your Easy Erf Report",
+    text: "Review the supporting records, check what is missing and revisit skipped steps. Save your work before leaving the plot.",
   },
 ];
 
 const DONE_FOR_YOU_STEPS = [
-  ["1", "Confirm the property", "The R999 service cannot begin from a typed Erf number alone. Confirm the exact parcel on the Easy Erf map first."],
-  ["2", "Tell us what matters most", "Choose Overall Property Check, Property Potential, or Check My Intended Use. This directs the review emphasis; the standard investigation is still worked through."],
-  ["3", "Pay R999 once-off", "Stripe handles payment only. Your confirmed property and brief stay inside Easy Erf and remain attached to your account."],
-  ["4", "Easy Erf does the investigation", "We reuse work already completed, work through the standard Easy Erf investigation, review one third-party property data report during Early Access where available, and keep missing evidence explicit."],
-  ["5", "A human reviewer checks the file", "The reviewer checks the evidence, contradictions, assumptions and selected emphasis before the report is delivered."],
-  ["6", "Read the Human-Reviewed report", "Your report appears in My Reports with the bottom line, evidence-backed findings, risks, unknowns and next checks. PDF is a secondary export."],
+  [
+    "1",
+    "Confirm the property",
+    "The R999 service cannot begin from a typed Erf number alone. Confirm the exact parcel on the Easy Erf map first.",
+  ],
+  [
+    "2",
+    "Tell us what matters most",
+    "Choose an overall check, explore the plot’s potential or ask about a specific use.",
+  ],
+  [
+    "3",
+    "Review the once-off R999 price",
+    "When ordering is available, check the exact plot, scope and fee before paying.",
+  ],
+  [
+    "4",
+    "Easy Erf does the investigation",
+    "We reuse work already completed, work through the standard Easy Erf investigation, review one third-party property data report during Early Access where available, and keep missing evidence explicit.",
+  ],
+  [
+    "5",
+    "A human reviewer checks the file",
+    "The reviewer checks the evidence, contradictions, assumptions and selected emphasis before the report is delivered.",
+  ],
+  [
+    "6",
+    "Read the reviewed report",
+    "Find it under My Properties in Done-for-You Reports. Start with the bottom line, then check the risks and unknowns.",
+  ],
 ] as const;
 
 const HUMAN_REVIEW_OUTPUT = [
@@ -98,9 +121,13 @@ function HowItWorks() {
   return (
     <MarketingPage
       eyebrow="How it works"
-      title="One property. One property file. Two ways to investigate."
-      subtitle="Investigate it yourself, or choose the R999 Done-for-You Property Investigation and let Easy Erf work through it for you."
-      intro="Easy Erf starts with the exact parcel, not a loose Erf number. From there you can work through the investigation yourself or pay once for Easy Erf and a human reviewer to do the standard investigation on your behalf. Both paths use the same property file, evidence, assumptions and report instead of creating disconnected work."
+      title="From a plot on the map to a property decision"
+      subtitle="Save your shortlist, compare two plots and investigate the one you prefer."
+      intro={
+        ordersOpen()
+          ? "Work through the checks for free or choose a human review for R999."
+          : "The guided investigation is free. Paid orders are closed. You can still see what the R999 human review covers."
+      }
       heroCta={{ label: "Find a Property", to: "/" }}
     >
       <div className="grid gap-5 sm:grid-cols-2">
@@ -121,14 +148,20 @@ function HowItWorks() {
         <SectionHeading
           eyebrow="Choose your path"
           title="Do the investigation yourself or let Easy Erf do it for you"
-          subtitle="Both paths use the same confirmed parcel and canonical Easy Erf property file. The difference is who does the work."
+          subtitle="Start with the exact plot. Keep your research together as you go."
         />
         <div className="grid gap-4 md:grid-cols-2">
           <Card icon={<ClipboardCheck className="h-5 w-5" />} title="Investigate it yourself">
-            Use Guided Investigation, evidence uploads, Market Evidence, Strategy, Site Potential and Ask Easy Erf. You control the pace and can switch to the done-for-you service later without losing the property file you already built.
+            Follow the instructions for each check. View all steps lets you return to missing
+            information.
           </Card>
-          <Card icon={<UserCheck className="h-5 w-5" />} title="Done-for-You Property Investigation · R999" accent>
-            You choose the exact property and tell us what matters most. Easy Erf and a human reviewer work through the standard investigation, reuse anything already completed, add the included Early Access property data report where available, and deliver the reviewed report to your account. No subscription.
+          <Card
+            icon={<UserCheck className="h-5 w-5" />}
+            title="Done-for-You Property Investigation · R999"
+            accent
+          >
+            A human reviewer checks your property file, looks for conflicting evidence and explains
+            the risks and next steps. One property, no subscription.
           </Card>
         </div>
       </section>
@@ -140,11 +173,14 @@ function HowItWorks() {
               <ReceiptText className="h-4 w-4" /> R999 Done-for-You Investigation
             </div>
             <h2 className="mt-2 text-2xl font-semibold tracking-tight text-[#0D1B2A]">
-              What happens after you hand the property to Easy Erf
+              How the R999 review works when orders are open
             </h2>
             <div className="mt-5 space-y-3">
               {DONE_FOR_YOU_STEPS.map(([number, title, body]) => (
-                <div key={number} className="flex gap-3 rounded-2xl border border-[#0D1B2A]/8 bg-white/80 p-4">
+                <div
+                  key={number}
+                  className="flex gap-3 rounded-2xl border border-[#0D1B2A]/8 bg-white/80 p-4"
+                >
                   <div className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#0D1B2A] text-xs font-bold text-white">
                     {number}
                   </div>
@@ -179,12 +215,15 @@ function HowItWorks() {
       <section className="mt-12">
         <SectionHeading
           eyebrow="The final report"
-          title="The human-reviewed output still answers five simple questions"
-          subtitle="The investigation can be broad underneath while the final answer stays easy to understand."
+          title="Five questions your report should answer"
+          subtitle="Start with the decision you need to make."
         />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {HUMAN_REVIEW_OUTPUT.map((item) => (
-            <div key={item} className="rounded-2xl border border-border bg-card p-4 text-sm font-semibold text-foreground shadow-soft">
+            <div
+              key={item}
+              className="rounded-2xl border border-border bg-card p-4 text-sm font-semibold text-foreground shadow-soft"
+            >
               <CheckCircle2 className="mb-2 h-4 w-4 text-accent" />
               {item}
             </div>
@@ -192,39 +231,21 @@ function HowItWorks() {
         </div>
       </section>
 
-      <section className="mt-12">
-        <SectionHeading
-          eyebrow="What makes it different"
-          title="Easy Erf shows what is known and what is still missing"
-          subtitle="Confidence and provenance are part of the product, not a disclaimer added after the answer."
-        />
-        <div className="grid gap-4 md:grid-cols-3">
-          <Card icon={<ShieldCheck className="h-5 w-5" />} title="Evidence stays traceable" accent>
-            Important facts retain their source and property binding. A municipal source, uploaded document, user confirmation and AI interpretation are not treated as the same kind of proof.
-          </Card>
-          <Card icon={<FileSearch2 className="h-5 w-5" />} title="Easy Erf investigates first">
-            Where supported, Easy Erf reviews the canonical property state and available sources before asking the user to repeat work. Missing evidence stays explicit.
-          </Card>
-          <Card icon={<MessageCircleQuestion className="h-5 w-5" />} title="Ask Easy Erf stays grounded">
-            Ask Easy Erf works over the property file and evidence pack. It should explain uncertainty, use calculator outputs, and point to the Next Best Step rather than act like a generic chatbot.
-          </Card>
-        </div>
-      </section>
-
       <section className="mt-12 rounded-3xl border border-border bg-card p-8 shadow-soft">
         <SectionHeading
           eyebrow="Coverage"
           title="Deep coverage grows municipality by municipality"
-          subtitle="Kouga and the St Francis area remain the primary MVP pilot for the deepest end-to-end planning work."
+          subtitle="The most detailed planning checks currently focus on Kouga and St Francis."
         />
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Easy Erf can be useful before every source is automated, but source availability varies across South Africa. When a property-specific zoning record, title condition, SG document or provider report is not available, Easy Erf should show that gap instead of filling it with a demo value or unsupported certainty.
+          Records vary by municipality. Confirm missing title, zoning and survey details with the
+          relevant office before relying on them.
         </p>
       </section>
 
       <CTASection
         title="You choose the property. We do the investigation."
-        description="Find the exact property on the map first. Then investigate it yourself or hand the confirmed parcel to Easy Erf for the R999 done-for-you path."
+        description="Find your plot on the map or read about the R999 service."
         primary={{ label: "Find a Property", to: "/" }}
         secondary={{ label: "See Done-for-You · R999", to: "/pricing" }}
       />

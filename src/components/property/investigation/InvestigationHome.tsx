@@ -25,7 +25,6 @@ import { deriveAcceptedBuildEnvelope } from "@/lib/sitePotential/acceptedBuildEn
 import { buildReportViewModel } from "@/lib/reports/buildReportViewModel";
 import type { DossierView } from "@/components/property/dossier/reportViews";
 import {
-  buildPropertyInvestigation,
   deriveInvestigationFacts,
   type BuildPropertyInvestigationInput,
 } from "@/lib/investigation/propertyInvestigation";
@@ -34,10 +33,7 @@ import {
   type InvestigationPlanRow,
 } from "@/lib/investigation/masterPlan";
 import type { GuidedInvestigationStepId } from "@/lib/investigation/guidedJourney";
-import {
-  buildGuidedInvestigationJourney,
-  selectGuidedInvestigationStep,
-} from "@/lib/investigation/guidedJourney";
+import { buildGuidedInvestigationJourney } from "@/lib/investigation/guidedJourney";
 import { InvestigationJourney } from "./InvestigationJourney";
 import { InvestigationPlanTable } from "./InvestigationPlanTable";
 import { ReportReadinessPanel } from "./ReportReadinessPanel";
@@ -208,24 +204,12 @@ export function InvestigationHome({
     ],
   );
 
-  const facts = useMemo(
-    () => deriveInvestigationFacts(investigationInput),
-    [investigationInput],
-  );
+  const facts = useMemo(() => deriveInvestigationFacts(investigationInput), [investigationInput]);
   const guidedSteps = useMemo(
     () => buildGuidedInvestigationJourney(facts, workspaceState),
     [facts, workspaceState],
   );
-  const activeStepId = selectGuidedInvestigationStep(facts, workspaceState.investigation);
-  const activeStep =
-    guidedSteps.find((step) => step.id === activeStepId) ??
-    guidedSteps.find((step) => step.current) ??
-    guidedSteps[0];
-
-  const investigation = useMemo(
-    () => buildPropertyInvestigation(investigationInput),
-    [investigationInput],
-  );
+  const activeStep = guidedSteps.find((step) => step.current) ?? guidedSteps[0];
 
   const plan = useMemo(
     () => buildMasterInvestigationPlan(investigationInput),
@@ -272,19 +256,16 @@ export function InvestigationHome({
         </summary>
         <div className="mt-4 space-y-4">
           <p className="text-sm leading-6 text-[#0D1B2A]/66">
-            The full plan remains available as a reference. Opening a row uses the expert workspace
-            and does not overwrite the guided resume step.
+            Select a check to open its tools. You can return to the same guided step.
           </p>
           <InvestigationPlanTable plan={plan} onRowAction={openPlanRow} />
-          <ReportReadinessPanel
-            plan={plan}
-            report={report}
-            onOpenReport={() => onOpenExpertWorkspace("stoep-report")}
-          />
-          <div className="rounded-[1rem] border border-[#0D1B2A]/8 bg-[#F8FAFC] p-3 text-sm leading-6 text-[#0D1B2A]/66">
-            Current legacy investigation status: {investigation.headline}. The guided journey above
-            is the normal user path; this detail area is secondary.
-          </div>
+          {activeStep.id !== "report" && (
+            <ReportReadinessPanel
+              plan={plan}
+              report={report}
+              onOpenReport={() => onOpenExpertWorkspace("stoep-report")}
+            />
+          )}
         </div>
       </details>
     </div>

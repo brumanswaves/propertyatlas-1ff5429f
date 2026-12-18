@@ -10,11 +10,11 @@ import {
 } from "react";
 import {
   Bookmark,
+  Columns2,
   Building2,
   ChevronRight,
   FileText,
   Link2,
-  NotebookPen,
   PlayCircle,
   Sparkles,
   Trash2,
@@ -108,6 +108,7 @@ function AccountDashboard({ userId }: { userId: string }) {
   const currentResponse = userId && response?.userId === userId ? response : null;
   const account = useAccountComparison(currentResponse?.complete ? userId : null);
   const comparison = account.saved;
+  const compareFromCard = useRef<((id: string) => void) | null>(null);
   const saved = currentResponse?.saved ?? EMPTY_SAVED;
   const notes = currentResponse?.notes ?? EMPTY_NOTES;
   const loadingRows = !currentResponse;
@@ -247,6 +248,7 @@ function AccountDashboard({ userId }: { userId: string }) {
               ...comparable.map((p) => [p.id, p.createdAt]),
             ])}
             plots={comparable}
+            startFromCard={compareFromCard}
             savedCount={rows.length}
             account={account}
             owner={currentResponse.complete ? userId : undefined}
@@ -283,7 +285,8 @@ function AccountDashboard({ userId }: { userId: string }) {
         <section className="mt-5 md:mt-10">
           <SectionTitle icon={<Bookmark className="h-3.5 w-3.5" />}>Your properties</SectionTitle>
           <p className="mt-2 max-w-2xl text-xs leading-relaxed text-muted-foreground">
-            Open a plot to see your latest work. Drafts on this device may be newer.
+            Open a plot to continue your investigation, or choose two saved plots to compare. Drafts
+            on this device may be newer.
           </p>
 
           {currentResponse && !currentResponse.failed && !currentResponse.complete && (
@@ -346,6 +349,14 @@ function AccountDashboard({ userId }: { userId: string }) {
                     id: row.parcel_id,
                     createdAt: row.created_at,
                   })}
+                  onCompare={
+                    comparable.length > 1 &&
+                    row.parcel_id.startsWith("csg:") &&
+                    !row.sizeTest &&
+                    (account.status === "ready" || account.status === "disabled")
+                      ? () => compareFromCard.current?.(row.parcel_id)
+                      : undefined
+                  }
                   onRemove={removeSavedProperty}
                 />
               ))}
@@ -354,7 +365,7 @@ function AccountDashboard({ userId }: { userId: string }) {
         </section>
 
         {currentResponse?.complete && activity.length > 0 && (
-          <section className="mt-10 grid gap-6 lg:grid-cols-2">
+          <section className="mt-10 grid gap-6">
             <Panel icon={<Sparkles className="h-3.5 w-3.5" />} title="Recent activity">
               <ul className="divide-y divide-border">
                 {activity.map((item, index) => (
@@ -369,19 +380,6 @@ function AccountDashboard({ userId }: { userId: string }) {
                   </li>
                 ))}
               </ul>
-            </Panel>
-
-            <Panel icon={<NotebookPen className="h-3.5 w-3.5" />} title="What this dashboard does">
-              <div className="space-y-2 text-xs leading-relaxed text-muted-foreground">
-                <p>
-                  Use each property card to continue Guided Investigation or open its current Easy
-                  Erf Report.
-                </p>
-                <p>
-                  Important evidence confidence still lives inside the property investigation and
-                  report. This dashboard deliberately avoids inventing a second readiness score.
-                </p>
-              </div>
             </Panel>
           </section>
         )}
@@ -399,9 +397,11 @@ function stringField(row: SavedRow, key: keyof SavedRow): string | null {
 
 function savedTitle(row: SavedRow): string {
   const title = stringField(row, "displayTitle") ?? stringField(row, "address");
-  if (title) return title;
+  if (title && title.toLowerCase() !== "official parcel") return title;
   const erf = stringField(row, "erfNumber") ?? stringField(row, "erf");
-  return erf ? `Erf ${erf}` : isOfficialParcelId(row.parcel_id) ? "Official parcel" : row.parcel_id;
+  if (erf) return `Erf ${erf}`;
+  if (row.parcel_id.startsWith("csg:lpi:")) return "LPI " + row.parcel_id.slice(8).toUpperCase();
+  return isOfficialParcelId(row.parcel_id) ? "Official parcel" : row.parcel_id;
 }
 
 function savedTitleByParcel(rows: SavedRow[], parcelId: string) {
@@ -444,10 +444,12 @@ function InvestigationCard({
   row,
   summary,
   onRemove,
+  onCompare,
 }: {
   disputed: boolean;
   row: SavedRow;
   summary: InvestigationSummary;
+  onCompare?: () => void;
   onRemove: (parcelId: string) => Promise<void>;
 }) {
   const title = savedTitle(row);
@@ -569,6 +571,16 @@ function InvestigationCard({
         </div>
       </div>
 
+      {onCompare && (
+        <button
+          type="button"
+          onClick={onCompare}
+          aria-label={`Compare ${title} with another plot`}
+          className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-teal-700/30 bg-teal-50 px-3 text-sm font-bold text-teal-900 hover:bg-teal-100"
+        >
+          <Columns2 size={16} /> Compare with another plot
+        </button>
+      )}
       {compact && (
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-2">
           <button

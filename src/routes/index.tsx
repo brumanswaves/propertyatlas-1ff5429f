@@ -393,6 +393,8 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
       setRequestedOfficialParcel(null);
       setOfficialReopenStatus("idle");
       setAddressSearchTarget(null);
+      if (parcel.layer === "csg-parcels")
+        setLayers((current) => (current.csgParcels ? current : { ...current, csgParcels: true }));
       setSearchHighlightStatus("searching");
       setSearchHighlight({
         id: parcel.id,
@@ -673,7 +675,8 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
         <div className="absolute bottom-6 left-1/2 z-20 flex w-[min(92vw,26rem)] -translate-x-1/2 items-center justify-between rounded-2xl bg-white p-3 text-sm shadow-panel">
           <p role="status">
             {searchHighlightStatus === "highlighted"
-              ? searchHighlight.title + " highlighted. Tap inside the outline to check it."
+              ? searchHighlight.title +
+                " highlighted. Tap inside the orange outline, then choose Save plot."
               : searchHighlightStatus === "fallback"
                 ? searchHighlight.confidence === "exact_official_match"
                   ? "Outline unavailable. Exact match in the search results."

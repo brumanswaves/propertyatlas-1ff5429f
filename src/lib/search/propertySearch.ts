@@ -258,7 +258,23 @@ function scoreParcel(
   }
 
   if (parsed.isAddressLike && parsed.terms.length) {
-    const hits = parsed.terms.filter((term) => term.length > 2 && text.includes(term)).length;
+    // A township can sit inside a different named town. Use a whole town alias
+    // for a location hint only. No address text can confirm an erf.
+    const terms = new Set(areaTerms(parsed.normalized));
+    const matchesTown = [parcel.properties.MAJ_REGION, parcel.properties.MAJOR_REGION].some(
+      (alias) => {
+        if (
+          typeof alias !== "string" ||
+          normalizePropertyText(alias) === normalizePropertyText(parcel.municipality)
+        )
+          return false;
+        const town = areaTerms(alias);
+        return town.some((term) => term.length > 2) && town.every((term) => terms.has(term));
+      },
+    );
+    const hits =
+      parsed.terms.filter((term) => term.length > 2 && text.includes(term)).length +
+      (matchesTown ? 1 : 0);
     if (!hits) return null;
     score = hits * 25;
     confidence = "address_only";

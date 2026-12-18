@@ -5,14 +5,14 @@ import { FileText, Upload, ShieldCheck } from "lucide-react";
 export const Route = createFileRoute("/reports")({
   head: () => ({
     meta: [
-      { title: "Property Reports | Easy Erf" },
+      { title: "Property evidence and reports | Easy Erf" },
       {
         name: "description",
         content:
-          "Easy Erf uses third-party reports as optional evidence inside the property investigation. A live Easy Erf report marketplace checkout is not currently offered.",
+          "Find a delivered report or check which records can help you investigate a property.",
       },
     ],
-    links: [{ rel: "canonical", href: "/pricing" }],
+    links: [{ rel: "canonical", href: "/reports" }],
   }),
   component: ReportsPage,
 });
@@ -20,29 +20,30 @@ export const Route = createFileRoute("/reports")({
 function ReportsPage() {
   return (
     <MarketingPage
-      eyebrow="Evidence"
-      title="Third-party reports belong inside the property investigation."
-      subtitle="The old standalone Report Marketplace has been retired because it was not a real paid checkout."
-      intro="Easy Erf can use provider reports as stronger evidence when a property question requires them. The product should guide the user to obtain the right report, preserve it as source evidence, and connect its findings back to the same property file."
-      heroCta={{ label: "See Current Pricing", to: "/pricing" }}
+      eyebrow="Property reports"
+      title="Which report do you need?"
+      subtitle="Find a report from Easy Erf or check which records you need to investigate a plot."
+      heroCta={{ label: "Open Done-for-You Reports", to: "/orders" }}
     >
       <div className="grid gap-4 md:grid-cols-3">
-        <Card icon={<FileText className="h-5 w-5" />} title="Provider evidence" accent>
-          Lightstone, WinDeed and similar reports can contain ownership, deed, valuation, transfer, bond or comparable information depending on the report purchased.
+        <Card icon={<FileText className="size-5" />} title="Your own investigation" accent>
+          Open My Properties, choose your plot and select Report in View all steps. Review the
+          findings and any checks you skipped.
         </Card>
-        <Card icon={<Upload className="h-5 w-5" />} title="Bring it back to the property file">
-          Where the Guided workflow requests a report, obtain it from the appropriate provider and upload it so Easy Erf can preserve and interpret the evidence in context.
+        <Card icon={<Upload className="size-5" />} title="A report from another provider">
+          A deeds or sales report can help you check title or compare recent sales. Check the erf,
+          portion and date. Only add a document if you have permission to store and process it.
         </Card>
-        <Card icon={<ShieldCheck className="h-5 w-5" />} title="No fake checkout">
-          Easy Erf does not currently process payment for these provider reports inside the app. The retired marketplace no longer creates placeholder pending orders with no payment behind them.
+        <Card icon={<ShieldCheck className="size-5" />} title="A human review">
+          The R999 service covers one property. A reviewer checks the records and explains risks and
+          gaps. Easy Erf does not currently process payment for separate provider reports.
         </Card>
       </div>
-
       <CTASection
-        title="Investigate the property first"
-        description="Easy Erf should ask for paid evidence only when it materially improves the property investigation."
-        primary={{ label: "Find a Property", to: "/" }}
-        secondary={{ label: "See Pricing", to: "/pricing" }}
+        title="Continue with a saved plot"
+        description="Open a plot to check its evidence or compare it with another property."
+        primary={{ label: "My Properties", to: "/dashboard" }}
+        secondary={{ label: "What the R999 review covers", to: "/pricing" }}
       />
     </MarketingPage>
   );

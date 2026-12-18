@@ -88,7 +88,7 @@ export function InvestigationJourney({
   });
 
   return (
-    <div className="space-y-4 md:space-y-5">
+    <div className="space-y-3">
       <InvestigationProgress steps={steps} />
       <InvestigationStepNavigator steps={steps} onSelectStep={onSelectStep} />
       <InvestigationStepShell
@@ -128,7 +128,12 @@ export function InvestigationJourney({
         ) : activeStep.id === "zoning" ? (
           <div className="space-y-4">
             <GuidedZoningStep parcel={parcel} onContinue={() => onSelectStep("property-checks")} />
-            <details><summary className="min-h-11 cursor-pointer text-sm font-semibold">Planning investigation details</summary><PlanningInvestigationPanel job={planningInvestigationJob} /></details>
+            <details>
+              <summary className="min-h-11 cursor-pointer text-sm font-semibold">
+                Planning investigation details
+              </summary>
+              <PlanningInvestigationPanel job={planningInvestigationJob} />
+            </details>
           </div>
         ) : activeStep.id === "property-checks" ? (
           <GuidedPropertyChecksStep parcel={parcel} onContinue={() => onSelectStep("market")} />
@@ -154,11 +159,35 @@ export function InvestigationJourney({
             onContinue={() => onSelectStep("report")}
           />
         ) : activeStep.id === "report" ? (
-          <GuidedReportStep
-            plan={plan}
-            report={report}
-            onOpenReport={() => onOpenExpertWorkspace("stoep-report")}
-          />
+          <>
+            {steps.some((s) => s.skipped) && (
+              <section className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                <h4 className="text-sm font-bold">Checks you skipped</h4>
+                <p className="text-sm">
+                  Pick a check to revisit it. You can still open the report with gaps.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {steps
+                    .filter((s) => s.skipped)
+                    .map((s) => (
+                      <button
+                        type="button"
+                        key={s.id}
+                        onClick={() => onSelectStep(s.id)}
+                        className="min-h-11 rounded-full border border-amber-300 bg-white px-3 text-sm font-semibold"
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                </div>
+              </section>
+            )}
+            <GuidedReportStep
+              plan={plan}
+              report={report}
+              onOpenReport={() => onOpenExpertWorkspace("stoep-report")}
+            />
+          </>
         ) : null}
       </InvestigationStepShell>
       <section className="rounded-[1.25rem] border border-[#0D1B2A]/10 bg-white/82 p-4">
@@ -168,8 +197,7 @@ export function InvestigationJourney({
               Need the expert tools?
             </h3>
             <p className="mt-1 text-sm leading-6 text-[#0D1B2A]/62">
-              Existing Sources, Market, Strategy, Documents, Site Potential and Report workspaces
-              are still available, but they are no longer the default path.
+              Open documents, market evidence, calculations or the report directly.
             </p>
           </div>
           <ExpertWorkspaceLauncher onOpenExpertWorkspace={onOpenExpertWorkspace} />

@@ -1,6 +1,10 @@
 import type { ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, MapPin, Search } from "lucide-react";
-import { AREA_UNAVAILABLE_LABEL, canonicalAreaM2, formatAreaM2WithUnit } from "@/lib/evidence/parcelArea";
+import { AlertTriangle, CheckCircle2, MapPin } from "lucide-react";
+import {
+  AREA_UNAVAILABLE_LABEL,
+  canonicalAreaM2,
+  formatAreaM2WithUnit,
+} from "@/lib/evidence/parcelArea";
 import type { NormalizedOfficialParcel } from "@/lib/parcels/officialParcelId";
 import type { ErfWorkspaceState } from "@/lib/workbench/erfWorkspaceState";
 
@@ -14,7 +18,9 @@ interface ConfirmPropertyStepProps {
 }
 
 function valueOrMissing(value: unknown) {
-  return value === null || value === undefined || value === "" ? "Not available yet" : String(value);
+  return value === null || value === undefined || value === ""
+    ? "Not available yet"
+    : String(value);
 }
 
 function formatArea(parcel: NormalizedOfficialParcel) {
@@ -34,14 +40,15 @@ export function ConfirmPropertyStep({
   onBackToMap,
 }: ConfirmPropertyStepProps) {
   const confirmed =
-    workspaceState.identityStatus === "looks_correct" || workspaceState.identityStatus === "checked";
+    workspaceState.identityStatus === "looks_correct" ||
+    workspaceState.identityStatus === "checked";
   const uncertain = workspaceState.identityStatus === "uncertain";
 
   return (
     <div className="space-y-4">
       {confirmed && (
         <div className="rounded-[1rem] border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">
-          Property identity confirmed. Easy Erf has moved you to the next incomplete step.
+          You confirmed this property. You can review the details again below.
         </div>
       )}
       {uncertain && (
@@ -63,15 +70,7 @@ export function ConfirmPropertyStep({
                   className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[#0D1B2A] px-4 py-2 text-xs font-semibold text-white"
                 >
                   <MapPin className="h-3.5 w-3.5" />
-                  Back to map
-                </button>
-                <button
-                  type="button"
-                  onClick={onBackToMap}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-full border border-red-200 bg-white px-4 py-2 text-xs font-semibold text-red-900"
-                >
-                  <Search className="h-3.5 w-3.5" />
-                  Search another property
+                  Back to map · Search another property
                 </button>
               </div>
             </div>
@@ -83,16 +82,12 @@ export function ConfirmPropertyStep({
         <h4 className="text-xl font-semibold tracking-tight text-[#0D1B2A]">
           Confirm this is the correct erf
         </h4>
-        <p className="mt-1 text-sm leading-6 text-[#0D1B2A]/66">
-          Check the official parcel identity before Easy Erf guides you into sources, market
-          evidence, strategy and the report.
-        </p>
       </div>
 
-      <dl className="grid gap-3 md:grid-cols-2">
+      <dl className="grid grid-cols-2 gap-2 md:grid-cols-3">
         {[
           ["Erf number", valueOrMissing(parcel.erfNumber)],
-          ["Portion", valueOrMissing(parcel.portion ?? 0)],
+          ["Portion", valueOrMissing(parcel.portion)],
           ["Township / area", valueOrMissing(parcel.suburbOrArea ?? parcel.town)],
           ["Municipality", valueOrMissing(parcel.municipality)],
           ["Extent", formatArea(parcel)],
@@ -128,7 +123,7 @@ export function ConfirmPropertyStep({
         <button
           type="button"
           onClick={onConfirm}
-          className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#FF6A00] px-5 py-3 text-sm font-semibold text-white shadow-[0_16px_34px_-24px_rgba(255,106,0,0.9)] transition hover:bg-[#FF7D1F]"
+          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-[#FF6A00] px-4 py-3 text-sm font-bold text-[#0D1B2A] sm:w-auto shadow-[0_16px_34px_-24px_rgba(255,106,0,0.9)] transition hover:bg-[#FF7D1F]"
         >
           <CheckCircle2 className="h-4 w-4" />
           Yes, this is the correct erf
@@ -136,7 +131,7 @@ export function ConfirmPropertyStep({
         <button
           type="button"
           onClick={onFlagUncertain}
-          className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-5 py-3 text-sm font-semibold text-[#0D1B2A] transition hover:border-red-300 hover:bg-red-50"
+          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full border sm:w-auto border-[#0D1B2A]/12 bg-white px-5 py-3 text-sm font-semibold text-[#0D1B2A] transition hover:border-red-300 hover:bg-red-50"
         >
           <AlertTriangle className="h-4 w-4" />
           This may be the wrong erf

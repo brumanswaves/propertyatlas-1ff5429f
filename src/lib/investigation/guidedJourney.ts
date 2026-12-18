@@ -55,7 +55,8 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     id: "confirm-property",
     label: "Confirm property",
     shortLabel: "Confirm",
-    description: "Confirm the official erf, portion, area and source match the property you want.",
+    description:
+      "Match the erf number, portion and location to the plot on the map. If anything looks wrong, go back to the map before continuing.",
     prerequisites: [],
     masterPlanRowIds: ["identity"],
     relatedTaskIds: ["confirm-property-identity"],
@@ -68,7 +69,7 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     label: "Add address",
     shortLabel: "Address",
     description:
-      "Save the working address used for maps and market searches. It stays separate from the official erf identity.",
+      "Check the street address against a rates bill or the listing. Save it only if it matches this plot. You can come back if you have no street number.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["identity"],
     relatedTaskIds: [],
@@ -80,7 +81,8 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     id: "sg-diagram",
     label: "Add SG diagram",
     shortLabel: "SG",
-    description: "Download, upload and verify readable cadastral evidence for the selected erf.",
+    description:
+      "Find the Surveyor-General (SG) diagram for this erf. Check the number and portion before adding it. Use the diagram to check the boundaries and size.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["sg-servitudes"],
     relatedTaskIds: ["add-sg-diagram"],
@@ -93,7 +95,7 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     label: "Check title",
     shortLabel: "Title",
     description:
-      "Add a matched title deed or paid property report, then review the ownership and deeds evidence it contains.",
+      "Check the deed or a property report you have permission to use. Match the erf and portion first, then look for restrictions and rights of way.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["ownership", "sg-servitudes"],
     relatedTaskIds: ["add-lightstone-report"],
@@ -106,7 +108,7 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     label: "Confirm zoning",
     shortLabel: "Zoning",
     description:
-      "Confirm a working zoning conclusion, then strengthen it with an erf-specific municipal record when available.",
+      "Find the zoning on a municipal record for this erf. Record what you can support and check any proposed use with the municipality.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["zoning"],
     relatedTaskIds: ["confirm-zoning"],
@@ -118,7 +120,8 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     id: "property-checks",
     label: "Property checks",
     shortLabel: "Checks",
-    description: "Collect site, building-plan and property-condition evidence.",
+    description:
+      "Add site photos, approved plans or a survey if you have them. Record anything that needs checking on a visit.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["buildings-plans", "site-conditions"],
     relatedTaskIds: ["add-approved-plans"],
@@ -133,7 +136,8 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     id: "market",
     label: "Market evidence",
     shortLabel: "Market",
-    description: "Save comparable or subject-listing evidence for this erf.",
+    description:
+      "Save the listing for this plot or a similar property nearby. Keep asking prices separate from confirmed sale prices.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["market"],
     relatedTaskIds: ["add-comparable-listing"],
@@ -146,7 +150,7 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     label: "Strategy & Calculators",
     shortLabel: "Strategy",
     description:
-      "Turn the saved property evidence into a decision by testing and saving a financial scenario.",
+      "Choose what you want to do with this plot. Enter your costs and save a scenario so you can review the assumptions later.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["strategy"],
     relatedTaskIds: ["choose-strategy"],
@@ -159,7 +163,7 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     label: "Site Potential",
     shortLabel: "Potential",
     description:
-      "Confirm the parcel and street-facing boundaries, then review the build envelope on the map and from the street side.",
+      "Check the plot boundaries and street side before reviewing where a building might fit. Confirm any plans with the municipality.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["site-potential"],
     relatedTaskIds: ["review-site-potential"],
@@ -171,7 +175,8 @@ export const GUIDED_INVESTIGATION_STEPS: GuidedInvestigationStepDefinition[] = [
     id: "report",
     label: "Review report",
     shortLabel: "Report",
-    description: "Review the Easy Erf Report once the saved evidence is ready.",
+    description:
+      "Review missing checks below, then open the report. Look at the evidence behind each finding and keep a list of what you still need to confirm.",
     prerequisites: ["confirm-property"],
     masterPlanRowIds: ["report"],
     relatedTaskIds: ["review-report"],
@@ -257,14 +262,19 @@ export function buildGuidedInvestigationJourney(
 
   return GUIDED_INVESTIGATION_STEPS.map((definition, index): GuidedInvestigationStep => {
     const complete = completeIds.has(definition.id);
-    const skipped = skippedIds.has(definition.id);
+    // Site Potential can be deferred from the expert workspace too. That
+    // satisfies navigation only and must never look like verified site work.
+    const skipped =
+      definition.id === "site-potential" && facts.siteSkipped && !facts.sitePotentialAccepted
+        ? true
+        : !complete && skippedIds.has(definition.id);
     const applicable = definition.isApplicable(facts);
     const available = applicable && prerequisitesMet(definition, completeIds, skippedIds);
     const current = definition.id === currentStepId;
-    const status: GuidedInvestigationStepStatus = complete
-      ? "complete"
-      : skipped
-        ? "skipped"
+    const status: GuidedInvestigationStepStatus = skipped
+      ? "skipped"
+      : complete
+        ? "complete"
         : current
           ? "current"
           : available
@@ -277,9 +287,10 @@ export function buildGuidedInvestigationJourney(
       index: index + 1,
       label: definition.label,
       shortLabel: definition.shortLabel,
-      description: definition.id === "property-checks" && complete && !definition.isComplete(facts)
-        ? "Done - Optional checks reviewed. Property evidence remains unverified."
-        : definition.description,
+      description:
+        definition.id === "property-checks" && complete && !definition.isComplete(facts)
+          ? "Done - Optional checks reviewed. Property evidence remains unverified."
+          : definition.description,
       status,
       complete,
       skipped,

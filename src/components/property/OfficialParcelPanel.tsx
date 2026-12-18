@@ -1782,6 +1782,9 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
   } | null>(null);
   const bookmarkRead = useRef(0);
   const saveScope = useRef<AbortController | null>(null);
+  const [returningToComparison, setReturningToComparison] = useState(false);
+  const returning = useRef<AbortSignal | null>(null);
+  const [draftPending, setDraftPending] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dossierContentRef = useRef<HTMLDivElement | null>(null);
 
@@ -1800,6 +1803,8 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
   useLayoutEffect(() => {
     const controller = new AbortController();
     saveScope.current = controller;
+    setReturningToComparison(false);
+    setDraftPending(false);
     return () => controller.abort();
   }, [userId, parcelId]);
   const saved = bookmark?.owner === userId && bookmark?.id === parcelId;
@@ -2154,7 +2159,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
       toast.message("Sign in to save properties");
       return;
     }
-    if (savingProperty) return;
+    if (savingProperty || returningToComparison) return;
     const signal = saveScope.current?.signal;
     if (!signal || signal.aborted) return;
     if (needsInvestigationRecheck(parcelId, user.id)) {
@@ -2412,6 +2417,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
       "Step skipped. Easy Erf will move to the next available investigation step.",
     );
     navigateJourney("investigation", null);
+    requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
   }
 
   function returnToGuidedInvestigation() {
@@ -2580,6 +2586,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
   function saveErfFile() {
     try {
       setWorkspacePatch({ saved: true, dirty: false });
+      setDraftPending(true);
       toast.success("Erf file saved locally");
     } catch {
       toast.error("Could not save changes to this erf file. Please try again.");
@@ -2627,6 +2634,52 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
       typeof window === "undefined" ||
       window.confirm("You made changes to this erf file. Leave without saving?")
     );
+  }
+
+  async function returnToComparison() {
+    const signal = saveScope.current?.signal;
+    if (!signal || signal.aborted || returning.current === signal || savingProperty) return;
+    if (!inComparison || !userId || !bookmark?.createdAt) return;
+    const reading = bookmarkRead.current;
+    returning.current = signal;
+    setReturningToComparison(true);
+    try {
+      const draft = readErfWorkspaceState(parcelId, undefined, userId);
+      if (workspaceState.dirty || draft.dirty || draftPending) {
+        if (needsInvestigationRecheck(parcelId, userId)) {
+          toast.error("Recheck this investigation before returning. Your draft is retained.");
+          return;
+        }
+        // Wait for the existing account and parcel scoped, conflict-checked save.
+        // A later edit or different selection must never be left behind.
+        await flushSavedInvestigation(parcelId, userId);
+        if (signal.aborted || bookmarkRead.current !== reading) return;
+        if (readErfWorkspaceState(parcelId, undefined, userId).updatedAt !== draft.updatedAt) {
+          toast.message("The investigation changed while saving. Check your latest edits.");
+          return;
+        }
+      }
+      if (
+        savedSizeWarning &&
+        !(remote ? rememberWarning : flagSizeCheck)(userId, parcelId, bookmark.createdAt)
+      ) {
+        toast.error(
+          "Could not attach the size warning. Reopen My Properties and check the saved pair.",
+        );
+        return;
+      }
+      window.location.assign("/dashboard#comparison");
+    } catch {
+      if (!signal.aborted) {
+        toast.error(
+          "Save not confirmed. Your draft is still here. Check the save notice before leaving.",
+        );
+        scrollRef.current?.scrollTo({ top: 0 });
+      }
+    } finally {
+      if (returning.current === signal) returning.current = null;
+      if (!signal.aborted) setReturningToComparison(false);
+    }
   }
 
   function handleBackToMap() {
@@ -2824,13 +2877,14 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
                     ? "Plot saved"
                     : "Preview"}
             </div>
-            <div className="mt-4 grid grid-cols-3 gap-2">
+            <div className="mt-4 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={saveErfFile}
+                disabled={returningToComparison}
                 className="rounded-full bg-[#FF6A00] px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-[#FF7D1F]"
               >
-                Save
+                Save draft
               </button>
               <button
                 type="button"
@@ -2838,13 +2892,6 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
                 className="rounded-full border border-white/14 bg-white/10 px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/16"
               >
                 {shareCopied ? "Copied" : "Share"}
-              </button>
-              <button
-                type="button"
-                onClick={() => selectWorkbenchTab("reports", { markStarted: true })}
-                className="rounded-full border border-white/14 bg-white/10 px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/16"
-              >
-                Paid
               </button>
             </div>
           </div>
@@ -2915,8 +2962,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
                 Guided mode
               </div>
               <p className="mt-2 text-sm leading-6 text-white/72">
-                Follow the eight-step Investigation path first. Expert tools remain available when
-                you need the full workspace.
+                Follow the steps to review this plot. Open expert tools for detailed checks.
               </p>
               <button
                 type="button"
@@ -2932,8 +2978,8 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
               Paid reports
             </div>
             <p className="mt-2 text-sm leading-6 text-white/72">
-              Optional confidence upgrades. Buy a report or upload a PDF you already purchased; the
-              free workflow still works.
+              Optional evidence for this plot. Only add reports you have permission to store and
+              process.
             </p>
             <div className="mt-4 grid gap-2">
               <button
@@ -2941,14 +2987,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
                 onClick={() => selectWorkbenchTab("reports", { markStarted: true })}
                 className="inline-flex min-h-10 items-center justify-center rounded-full bg-[#FF6A00] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#FF7D1F]"
               >
-                Buy a report
-              </button>
-              <button
-                type="button"
-                onClick={() => selectWorkbenchTab("reports", { markStarted: true })}
-                className="inline-flex min-h-10 items-center justify-center rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/16"
-              >
-                Upload report PDF
+                View property report options
               </button>
             </div>
           </div>
@@ -3002,20 +3041,23 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
           <button
             type="button"
             onClick={saveErfFile}
-            disabled={!workspaceState.dirty}
-            className="inline-flex min-h-9 items-center gap-1 rounded-full bg-[#FF6A00] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-[#FF7D1F] disabled:cursor-not-allowed disabled:bg-[#0D1B2A]/20 disabled:text-[#0D1B2A]/55 disabled:shadow-none md:min-h-11 md:gap-1.5 md:px-3 md:py-2 md:text-xs"
-            title={workspaceState.dirty ? "Save Changes" : "All changes saved"}
-            aria-label="Save dossier changes"
+            disabled={!workspaceState.dirty || returningToComparison}
+            className="inline-flex min-h-11 items-center gap-1 rounded-full bg-[#FF6A00] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-[#FF7D1F] disabled:cursor-not-allowed disabled:bg-[#0D1B2A]/20 disabled:text-[#0D1B2A]/55 disabled:shadow-none md:min-h-11 md:gap-1.5 md:px-3 md:py-2 md:text-xs"
+            title={
+              workspaceState.dirty
+                ? "Save Changes on this device"
+                : "No unsaved changes on this device"
+            }
+            aria-label="Save draft on this device"
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Save Changes</span>
-            <span className="sm:hidden">Save</span>
+            Save draft
           </button>
           <button
             type="button"
             onClick={toggleSave}
-            disabled={savingProperty}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-amber-200 bg-amber-50 p-0 text-stone-900 shadow-sm hover:bg-amber-100 md:h-auto md:w-auto md:min-h-0 md:border-0 md:bg-transparent md:p-2 md:text-foreground md:shadow-none md:hover:bg-muted"
+            disabled={savingProperty || returningToComparison}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-amber-200 bg-amber-50 p-0 text-stone-900 shadow-sm hover:bg-amber-100 md:h-auto md:w-auto md:min-h-0 md:border-0 md:bg-transparent md:p-2 md:text-foreground md:shadow-none md:hover:bg-muted"
             title={saved ? "Saved" : "Save property"}
             aria-label={saved ? "Saved erf" : "Save erf"}
           >
@@ -3048,21 +3090,14 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
           <button
             type="button"
             className="min-h-11 w-full rounded-xl bg-teal-50 px-3 text-sm font-semibold text-teal-900 hover:bg-teal-100"
-            onClick={() => {
-              if (!canLeaveProperty() || !userId || !bookmark?.createdAt) return;
-              if (
-                savedSizeWarning &&
-                !(remote ? rememberWarning : flagSizeCheck)(userId, parcelId, bookmark.createdAt)
-              ) {
-                toast.error(
-                  "Could not attach the size warning. Reopen My Properties and check the saved pair.",
-                );
-                return;
-              }
-              window.location.assign("/dashboard#comparison");
-            }}
+            onClick={returnToComparison}
+            disabled={returningToComparison || savingProperty}
           >
-            Back to comparison
+            {returningToComparison
+              ? "Saving investigation…"
+              : workspaceState.dirty || draftPending
+                ? "Save and return to comparison"
+                : "Back to comparison"}
           </button>
         )}
         {expertWorkspaceOpen ? (

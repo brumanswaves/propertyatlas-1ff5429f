@@ -138,8 +138,9 @@ function TakeoverCardContent({ hasConfirmedParcel, href, onPrepare }: TakeoverCa
         )}
         {hasConfirmedParcel ? (
           <div className="text-left text-[10px] leading-4 text-[#64748B] lg:max-w-[17rem] lg:text-right">
-            Property research and due-diligence support, not professional advice or municipal
-            approval.
+            {
+              "Property research and due-diligence support, not professional advice or municipal approval."
+            }
           </div>
         ) : null}
       </div>
@@ -227,15 +228,23 @@ export function HumanReviewTakeoverCard({
       <aside
         data-done-for-you-prominent
         aria-label="Done-for-You Property Investigation option"
-        className="report-no-print rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-800"
+        className="report-no-print flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-2xl border border-orange-200 bg-orange-50/80 px-4 py-3 text-sm text-[#0D1B2A]"
       >
+        <div className="max-w-2xl">
+          <h3 className="font-bold">Prefer Easy Erf to investigate for you?</h3>
+          <p>A human reviewer checks the records, risks and next steps.</p>
+          <p className="mt-1 text-xs font-medium text-slate-700">
+            Paid orders are closed. You can still investigate for free.
+          </p>
+        </div>
         <a
-          className="inline-flex min-h-11 items-center font-bold text-[#126557] underline underline-offset-4"
+          className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#0D1B2A] px-4 py-2 text-center text-sm font-semibold text-white hover:bg-[#17344e]"
           href="/pricing"
+          target="_blank"
+          rel="noopener noreferrer"
         >
-          What the R999 human review covers
+          What the R999 human review covers <ArrowRight size={16} aria-hidden="true" />
         </a>
-        <p>Paid orders are closed. You can still investigate for free.</p>
       </aside>
     );
   }

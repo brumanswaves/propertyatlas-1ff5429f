@@ -235,7 +235,7 @@ export function GuidedMarketEvidenceStep({ parcel, onContinue }: GuidedMarketEvi
           onClick={onContinue}
           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#FF6A00] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_14px_34px_-20px_rgba(255,106,0,0.9)] transition hover:bg-[#FF7D1F] disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Continue to Review report
+          Continue to Strategy &amp; Calculators
         </button>
       </div>
     </div>
