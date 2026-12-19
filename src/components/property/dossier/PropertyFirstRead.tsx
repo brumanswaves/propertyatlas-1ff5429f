@@ -483,56 +483,57 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
     <div className="mx-auto w-full max-w-7xl space-y-6 pb-8">
       <section className="overflow-hidden rounded-lg bg-[#0D1B2A] text-white shadow-[0_26px_70px_-40px_rgba(13,27,42,0.8)]">
         <div className="grid lg:grid-cols-[minmax(0,0.9fr)_minmax(22rem,1.1fr)]">
-          <div className="flex flex-col justify-between p-6 md:p-8 lg:p-10">
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFB86B] ring-1 ring-white/10">
-                <ShieldCheck className="h-4 w-4" /> Property first read
-              </div>
-              <h1 className="mt-5 text-3xl font-semibold tracking-tight md:text-5xl">
-                {model.title}
-              </h1>
-              {model.placeLine && (
-                <p className="mt-2 flex items-start gap-2 text-sm leading-6 text-white/62">
-                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#FF8A33]" />
-                  {model.placeLine}
-                </p>
-              )}
-              <BuyerCheck
-                key={props.parcel.id}
-                areaLabel={
-                  model.area
-                    ? model.area.areaM2.toLocaleString("en-ZA", { maximumFractionDigits: 2 }) +
-                      " m² · " +
-                      areaSourceLabel(model.area)
-                    : null
-                }
-                comparableAreaM2={canCompare ? model.area?.areaM2 : undefined}
-                areaWarning={
-                  conflictingAreas
-                    ? "Source areas disagree. Check the survey diagram before comparing sizes."
-                    : (props.savedSizeWarning ?? model.area?.warning)
-                }
-                source={props.parcel.sourceLabel}
-                identityUncertain={identityUncertain}
-                hasTitleEvidence={model.evidenceStatuses.some(
-                  (s) => s.id === "ownership" && s.tone === "supported",
-                )}
-                hasZoningEvidence={model.evidenceStatuses.some(
-                  (s) => s.id === "zoning" && s.tone === "supported",
-                )}
-              />
-              {props.takeoverSlot && <div className="mt-4">{props.takeoverSlot}</div>}
-              {model.addressLine && (
-                <p className="mt-3 text-lg font-medium text-white/88">{model.addressLine}</p>
-              )}
+          <div className="min-w-0 p-4 md:p-7 lg:p-8">
+            <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFB86B] ring-1 ring-white/10">
+              <ShieldCheck className="h-4 w-4" /> Property first read
             </div>
-            <div className="mt-8">
-              <p className="max-w-xl text-sm leading-6 text-white/68">
-                Investigate this property yourself with Guided Investigation. Gather records and
-                review the evidence at your own pace. This first read stays read-only until you
-                choose to investigate.
+            <h1 className="mt-5 text-3xl font-semibold tracking-tight md:text-5xl">
+              {model.title}
+            </h1>
+            {model.placeLine && (
+              <p className="mt-2 flex items-start gap-2 text-sm leading-6 text-white/80">
+                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#FF8A33]" />
+                {model.placeLine}
               </p>
-              <div className="mt-5 flex flex-wrap gap-3">
+            )}
+            <BuyerCheck
+              key={props.parcel.id}
+              areaLabel={
+                model.area
+                  ? model.area.areaM2.toLocaleString("en-ZA", { maximumFractionDigits: 2 }) +
+                    " m² · " +
+                    areaSourceLabel(model.area)
+                  : null
+              }
+              comparableAreaM2={canCompare ? model.area?.areaM2 : undefined}
+              areaWarning={
+                conflictingAreas
+                  ? "Source areas disagree. Check the survey diagram before comparing sizes."
+                  : (props.savedSizeWarning ?? model.area?.warning)
+              }
+              source={props.parcel.sourceLabel}
+              identityUncertain={identityUncertain}
+              title={model.title}
+              evidence={model.evidenceStatuses}
+              parcelId={props.parcel.id}
+              savedEvidence={props.savedEvidence}
+              zone={props.planning.detection.zoneName ?? props.planning.detection.zoneCode}
+            />
+          </div>
+          <div className="flex min-w-0 flex-col gap-4 bg-[#13283D] p-4 md:p-5">
+            <div className="order-last lg:order-first">{props.mapSlot}</div>
+            {props.takeoverSlot && <div className="min-w-0">{props.takeoverSlot}</div>}
+            {model.addressLine && (
+              <p className="mt-3 break-words text-sm font-medium text-white/88">
+                {model.addressLine}
+              </p>
+            )}
+            <div className="rounded-xl bg-[#0D1B2A] p-5">
+              <p className="max-w-xl text-sm leading-6 text-white/85">
+                Investigate this property yourself with Guided Investigation. This first read stays
+                read-only until you choose to investigate.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-3">
                 <button
                   type="button"
                   onClick={props.onInvestigate}
@@ -551,7 +552,6 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
               </div>
             </div>
           </div>
-          <div className="min-h-[20rem] bg-[#13283D] p-4 md:p-5">{props.mapSlot}</div>
         </div>
       </section>
 

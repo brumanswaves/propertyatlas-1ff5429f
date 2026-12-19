@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
   ExternalLink,
   FileText,
   Loader2,
@@ -28,7 +29,7 @@ import {
   isExtractableErfAsset,
 } from "@/lib/evidence/extractionMetadata";
 import { isTiffExtractionMimeType } from "../../../../supabase/functions/_shared/erfExtractionMedia";
-import { updateErfWorkspaceState } from "@/lib/workbench/erfWorkspaceState";
+import { readErfWorkspaceState, updateErfWorkspaceState } from "@/lib/workbench/erfWorkspaceState";
 import { cn } from "@/lib/utils";
 import { SgFilePreview } from "./SgFilePreview";
 import { requestSgReading, resolveSgReadingStatus } from "@/lib/workbench/sgReadingRequest";
@@ -125,7 +126,9 @@ export function startSgDiagramPolling({
         );
       } else if (
         result.requestOutcome !== "definitive" &&
-        (result.requestOutcome === "unknown" || result.code === "SERVER_UNAVAILABLE" || result.code === "REVIEW_STATUS_UNKNOWN")
+        (result.requestOutcome === "unknown" ||
+          result.code === "SERVER_UNAVAILABLE" ||
+          result.code === "REVIEW_STATUS_UNKNOWN")
       ) {
         delay = 20_000;
         schedule();
@@ -180,6 +183,8 @@ function ScopedSgDiagramStep({ parcel, userId, onContinue }: GuidedSgDiagramStep
   const [previewAssetId, setPreviewAssetId] = useState<string | null>(null);
   const [processingConsent, setProcessingConsent] = useState(false);
   const [unknownRequests, setUnknownRequests] = useState<Set<string>>(() => new Set());
+  const [dropped, setDropped] = useState<File | null>(null);
+  const [copyStatus, setCopyStatus] = useState("");
   const [uploading, setUploading] = useState(false);
   const uploadLock = useRef(false);
   const receivedHashes = useRef(new Set<string>());
@@ -194,6 +199,7 @@ function ScopedSgDiagramStep({ parcel, userId, onContinue }: GuidedSgDiagramStep
   const sgDocument = useMemo(
     () =>
       buildSgDocumentUrl({
+        parcelId: parcel.id,
         lpi: parcel.lpi,
         parcelKey: parcel.parcelKey,
         erfNumber: parcel.erfNumber,
@@ -206,12 +212,24 @@ function ScopedSgDiagramStep({ parcel, userId, onContinue }: GuidedSgDiagramStep
     [parcel],
   );
 
+  const reference = sgDocument.reference;
+  const matches = vault.assets.filter(
+    (asset) =>
+      asset.parcel_id === parcel.id &&
+      isUsableSubjectDiagram(asset) &&
+      erfAssetIdentityMatchStatus(asset) === "matched",
+  );
+  const savedDiagram = matches.length === 1 ? matches[0] : undefined;
+  const attachedRef = useRef<HTMLElement | null>(null);
   const usableDiagrams = vault.assets.filter(isUsableSubjectDiagram);
   const canContinue = usableDiagrams.length > 0;
   const hasMatchedDiagram = usableDiagrams.some(
     (asset) => erfAssetIdentityMatchStatus(asset) === "matched",
   );
-  const hasUserConfirmedDiagram = usableDiagrams.some(erfAssetIdentityUserConfirmed);
+  const hasUserConfirmedDiagram = usableDiagrams.some(
+    (asset) =>
+      erfAssetIdentityMatchStatus(asset) === "unverified" && erfAssetIdentityUserConfirmed(asset),
+  );
   const hasParentPlanEvidence = usableDiagrams.some(
     (asset) => erfAssetIdentityMatchStatus(asset) === "parent_lineage_match",
   );
@@ -268,6 +286,37 @@ function ScopedSgDiagramStep({ parcel, userId, onContinue }: GuidedSgDiagramStep
       undefined,
       userId,
     );
+  }
+
+  function continueToTitle() {
+    if (uploadLock.current || dropped || !vault.assets.length) return;
+    // Continuing with a receipt leaves SG verification open. Otherwise skipping
+    // title recomputes the first outstanding task and loops back to the upload.
+    if (!vault.investigationOrderId && userId && !hasMatchedDiagram && !hasUserConfirmedDiagram) {
+      try {
+        const { investigation } = readErfWorkspaceState(parcel.id, undefined, userId);
+        if (!investigation.skippedStepIds.includes("sg-diagram")) {
+          updateErfWorkspaceState(
+            parcel.id,
+            {
+              investigation: {
+                ...investigation,
+                skippedStepIds: [...investigation.skippedStepIds, "sg-diagram"],
+              },
+              dirty: true,
+            },
+            undefined,
+            userId,
+          );
+        }
+      } catch {
+        toast.error(
+          "Could not save your place on this device. Your uploaded file is still stored.",
+        );
+        return;
+      }
+    }
+    onContinue();
   }
 
   async function readDiagram(asset: ErfAsset, retry = false) {
@@ -354,7 +403,7 @@ function ScopedSgDiagramStep({ parcel, userId, onContinue }: GuidedSgDiagramStep
     }
   }
 
-  async function uploadFiles(files: FileList | null) {
+  async function uploadFiles(files: FileList | File[] | null) {
     const selectedFiles = Array.from(files ?? []);
     if (!selectedFiles.length || uploadLock.current) return;
     if (!vault.signedIn) {
@@ -362,6 +411,7 @@ function ScopedSgDiagramStep({ parcel, userId, onContinue }: GuidedSgDiagramStep
       return;
     }
 
+    setDropped(null);
     uploadLock.current = true;
     setUploading(true);
     let uploadedCount = 0;
@@ -478,14 +528,8 @@ function ScopedSgDiagramStep({ parcel, userId, onContinue }: GuidedSgDiagramStep
             <h4 className="mt-1 text-lg font-semibold tracking-tight text-[#0D1B2A]">
               Find and attach the official SG / cadastral document
             </h4>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-[#0D1B2A]/66">
-              {sgDocument.shown
-                ? "Start with the prepared official SG document search for this erf. It should take you directly to Surveyor-General document results for the selected parcel."
-                : "Use the official CSG Property Viewer to search for this erf. The prepared official SG document search could not be built from the identifiers currently recorded for this parcel."}{" "}
-              If the government document search does not load or returns an error, use the CSG
-              Property Viewer or upload an SG diagram or General Plan you already have. Easy Erf
-              uses readable findings when the document is consistent with this erf; a detected
-              property mismatch is still rejected.
+            <p className="mt-2 text-sm leading-6 text-slate-700">
+              Already have the file? Use Attach your copy below. You can continue without AI.
             </p>
           </div>
           <span
@@ -514,132 +558,194 @@ function ScopedSgDiagramStep({ parcel, userId, onContinue }: GuidedSgDiagramStep
                     ? "Supporting cadastral evidence attached"
                     : "Supporting diagram attached"
               : vault.assets.length
-                ? "Diagram needs attention"
+                ? "File attached · Check pending"
                 : "No diagram attached"}
           </span>
         </div>
       </section>
 
       <section className="rounded-[1.25rem] border border-[#0D1B2A]/10 bg-white p-4">
-        <ol className="grid gap-3 md:grid-cols-3">
-          <li className="rounded-xl border border-[#0D1B2A]/8 bg-[#F8FAFC] p-3">
-            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#FF6A00]">
-              1. Open
-            </div>
-            <p className="mt-1 text-sm font-semibold text-[#0D1B2A]">Find the official diagram</p>
-            <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/62">
-              {sgDocument.shown
-                ? "Open the prepared official SG document search for this erf. Use the CSG Property Viewer if the government document search is unavailable."
-                : "Open the official CSG Property Viewer and find the subject erf using the identifiers shown in Step 1."}
-            </p>
-          </li>
-          <li className="rounded-xl border border-[#0D1B2A]/8 bg-[#F8FAFC] p-3">
-            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#FF6A00]">
-              2. Download
-            </div>
-            <p className="mt-1 text-sm font-semibold text-[#0D1B2A]">Save the diagram file</p>
-            <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/62">
-              Download the subject erf diagram as a PDF or image. Do not use a neighbouring erf
-              diagram.
-            </p>
-          </li>
-          <li className="rounded-xl border border-[#0D1B2A]/8 bg-[#F8FAFC] p-3">
-            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#FF6A00]">
-              3. Upload
-            </div>
-            <p className="mt-1 text-sm font-semibold text-[#0D1B2A]">
-              Store and preview the original
-            </p>
-            <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/62">
-              Uploading securely stores the original for this selected erf. Preview does not verify
-              identity. Optional interpretation is separate and rejects a conflicting property.
-            </p>
-          </li>
-        </ol>
-
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          {sgDocument.shown ? (
-            <a
-              href={sgDocument.url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[#0D1B2A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#142941]"
+        {savedDiagram && (
+          <div className="mb-4 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-950">
+            <p className="font-semibold">You already have a matched diagram for this plot.</p>
+            <button
+              type="button"
+              className="mt-2 min-h-11 rounded-full border border-emerald-700 px-4 font-semibold"
+              onClick={() => {
+                setPreviewAssetId(savedDiagram.id);
+                attachedRef.current?.scrollIntoView({ block: "start" });
+              }}
             >
-              Open official SG diagram search
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          ) : (
-            <a
-              href={CSG_VIEWER_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[#0D1B2A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#142941]"
-            >
-              Open CSG Property Viewer
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          )}
-          <button
-            type="button"
-            disabled={!vault.signedIn || uploading}
-            onClick={() => inputRef.current?.click()}
-            className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[#FF6A00] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#FF7D1F] disabled:cursor-not-allowed disabled:opacity-55"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            Upload SG diagram / General Plan
-          </button>
-          <p className="text-xs leading-5 text-[#0D1B2A]/62">
-            Continue after receipt. Optional interpretation may take longer; it does not block the
-            next step.
-          </p>
-          {sgDocument.shown ? (
-            <a
-              href={CSG_VIEWER_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#0D1B2A]/18 bg-white px-4 py-2 text-xs font-semibold text-[#0D1B2A] transition hover:border-[#0D1B2A]/35"
-            >
-              Official search broken? Open CSG Property Viewer
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          ) : null}
-          <input
-            ref={inputRef}
-            type="file"
-            multiple
-            accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,application/pdf,image/png,image/jpeg,image/tiff"
-            className="hidden"
-            onChange={(event) => {
-              void uploadFiles(event.currentTarget.files);
-              event.currentTarget.value = "";
-            }}
-          />
-        </div>
-        <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-[#0D1B2A]/60">
-          <a
-            href={ONEMAP_PROPERTYMAP_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="font-semibold text-[#0D1B2A] underline decoration-[#FF6A00]/70 underline-offset-2 transition hover:text-[#FF6A00]"
-          >
-            Both government options unavailable? Try 1map for SG diagrams.
-          </a>
-          <span>Third-party service. SG diagram access may require a paid 1map plan.</span>
-        </div>
-
-        {sgDocument.shown ? (
-          <p className="mt-3 rounded-xl border border-[#D9E6F2] bg-[#F7FBFF] px-3 py-2 text-xs leading-5 text-[#0D1B2A]/66">
-            If the government document search errors or does not load, use the CSG Property Viewer
-            fallback above, then upload the subject diagram when available.
-          </p>
-        ) : (
-          <p className="mt-3 rounded-xl bg-[#fff8ec] px-3 py-2 text-xs leading-5 text-[#0D1B2A]/66">
-            A prepared official SG document search could not be built from this parcel record. Use
-            the CSG Property Viewer and search using Erf{" "}
-            {parcel.erfNumber ?? "number not available"}, portion {parcel.portion ?? 0}, and the
-            parcel identifiers shown in Step 1.
-          </p>
+              View saved diagram
+            </button>
+          </div>
         )}
+        <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+          <div className="min-w-0">
+            <h5 className="text-base font-bold text-[#0D1B2A]">1. Find the right plot</h5>
+            {reference ? (
+              <div className="my-3 rounded-xl bg-slate-100 px-3 py-2 text-sm leading-6 text-slate-800">
+                <p className="break-words font-semibold">
+                  Erf {reference.erf} · Portion {reference.portion}
+                  {parcel.suburbOrArea && " · " + parcel.suburbOrArea}
+                </p>
+                <p>Registration division {reference.division}</p>
+                <p className="break-all font-mono text-xs">LPI {reference.lpi}</p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(reference.lpi);
+                      setCopyStatus("Copied.");
+                    } catch {
+                      setCopyStatus("Select and copy the LPI above.");
+                    }
+                  }}
+                  className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-[#155687]"
+                >
+                  <Copy size={15} /> Copy plot ID
+                </button>{" "}
+                <span role="status" className="text-xs">
+                  {copyStatus}
+                </span>
+              </div>
+            ) : (
+              <p className="my-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
+                {sgDocument.reason} Return to Confirm property if the details are wrong.
+              </p>
+            )}
+            <a
+              href={sgDocument.shown ? sgDocument.url : CSG_VIEWER_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#0D1B2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#142941]"
+            >
+              {sgDocument.shown ? "Open official SG diagram search" : "Open CSG Property Viewer"}
+              <ExternalLink className="h-4 w-4 shrink-0" />
+            </a>
+            <p className="mt-3 text-sm leading-6 text-slate-700">
+              {sgDocument.shown
+                ? "We filled in the search. Match the details above, choose Action if shown, then select the file under Real Name to download it."
+                : "Use the viewer to match the township, erf and portion. Download the diagram for that plot."}
+            </p>
+            <details className="mt-2 text-sm text-slate-700">
+              <summary className="min-h-11 cursor-pointer py-2.5 font-semibold text-[#155687]">
+                No diagram or too many results?
+              </summary>
+              <p className="leading-6">
+                If only a General Plan is available, look for your erf on it. A parent plan can help
+                but does not confirm an individual diagram. If in doubt, ask the seller for a copy
+                or skip for now.
+              </p>
+              {sgDocument.shown && (
+                <a
+                  href={CSG_VIEWER_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2 inline-flex min-h-11 items-center gap-2 font-semibold underline"
+                >
+                  Open CSG Property Viewer <ExternalLink size={15} />
+                </a>
+              )}
+              <p className="mt-2 text-xs leading-5">
+                <a
+                  href={ONEMAP_PROPERTYMAP_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold underline"
+                >
+                  Try 1map for SG diagrams.
+                </a>{" "}
+                Third-party service. SG diagram access may require a paid 1map plan.
+              </p>
+            </details>
+          </div>
+          <div className="min-w-0">
+            <h5 className="text-base font-bold text-[#0D1B2A]">2. Attach your copy</h5>
+            <div
+              className="mt-3 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-3 text-sm leading-6 text-slate-700"
+              onDragOver={(event) => {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = vault.signedIn && !uploading ? "copy" : "none";
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                if (!vault.signedIn || uploadLock.current) return;
+                setDropped(null);
+                const files = event.dataTransfer.files;
+                if (files.length !== 1) {
+                  toast.error("Drop one downloaded file at a time. A web link cannot be attached.");
+                  return;
+                }
+                const file = files[0];
+                if (!validateErfAssetFile(file, "sg_diagram", file.name).ok) {
+                  toast.error("Choose a PDF or image up to 25 MB.");
+                  return;
+                }
+                setDropped(file);
+              }}
+            >
+              {dropped && vault.signedIn ? (
+                <>
+                  <p className="break-all font-semibold">{dropped.name}</p>
+                  <p>
+                    {formatFileSize(dropped.size)} · Check that the file belongs to this plot before
+                    attaching it.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="min-h-11 rounded-full bg-[#0D1B2A] px-4 font-bold text-white"
+                      disabled={uploading}
+                      onClick={() => void uploadFiles([dropped])}
+                    >
+                      Attach to this plot
+                    </button>
+                    <button
+                      type="button"
+                      className="min-h-11 rounded-full border px-4 font-semibold"
+                      onClick={() => setDropped(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="mb-3">
+                    Choose the file from Downloads, or drop it here. On iPhone, choose Files and
+                    look in Downloads.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={!vault.signedIn || uploading}
+                    onClick={() => inputRef.current?.click()}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-[#0D1B2A] px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    <Upload className="h-4 w-4 shrink-0" />
+                    {uploading ? "Uploading…" : "Upload SG diagram / General Plan"}
+                  </button>
+                  <p className="mt-2 text-xs">PDF, JPG, PNG or TIFF · Up to 25 MB per file</p>
+                </>
+              )}
+              <input
+                ref={inputRef}
+                type="file"
+                multiple
+                accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,application/pdf,image/png,image/jpeg,image/tiff"
+                className="hidden"
+                onChange={(event) => {
+                  void uploadFiles(event.currentTarget.files);
+                  event.currentTarget.value = "";
+                }}
+              />
+            </div>
+            <p className="mt-3 text-sm leading-6 text-slate-700">
+              Only attach files you may store here. You can preview the original and continue to
+              title. Uploading alone does not verify a match or send the file to AI.
+            </p>
+          </div>
+        </div>
         {!vault.signedIn && (
           <p className="mt-3 rounded-xl border border-amber-300/45 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
             Sign in before uploading. Official links remain available, and you can skip this step
@@ -663,8 +769,8 @@ function ScopedSgDiagramStep({ parcel, userId, onContinue }: GuidedSgDiagramStep
           <div>
             <h4 className="text-sm font-semibold text-[#0D1B2A]">Attached SG diagrams</h4>
             <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/60">
-              Easy Erf uses readable findings from documents you attach to this erf. A detected
-              property mismatch is still blocked.
+              Preview the original here. A file that belongs to another plot cannot support this
+              investigation.
             </p>
           </div>
           <span className="text-xs font-semibold text-[#64748B]">
@@ -708,9 +814,10 @@ function ScopedSgDiagramStep({ parcel, userId, onContinue }: GuidedSgDiagramStep
 
               return (
                 <article
+                  ref={asset.id === savedDiagram?.id ? attachedRef : undefined}
                   key={asset.id}
                   className={cn(
-                    "rounded-xl border p-4",
+                    "scroll-mt-32 rounded-xl border p-4",
                     usable
                       ? "border-emerald-300/50 bg-emerald-50"
                       : identityStatus === "mismatch"
@@ -960,15 +1067,15 @@ function ScopedSgDiagramStep({ parcel, userId, onContinue }: GuidedSgDiagramStep
       ) : null}
       {!canContinue && vault.assets.length > 0 ? (
         <p role="status" className="text-sm text-amber-950">
-          File stored, SG evidence not yet verified. Continue now and return for interpretation or
-          manual review. This does not complete SG verification.
+          File stored, SG evidence not yet verified. Continue to title to leave this check open in
+          your report. This does not complete SG verification.
         </p>
       ) : null}
       <div className="flex justify-end">
         <button
           type="button"
-          disabled={!canContinue && vault.assets.length === 0}
-          onClick={onContinue}
+          disabled={uploading || !vault.assets.length || !!dropped}
+          onClick={continueToTitle}
           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#FF6A00] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_14px_34px_-20px_rgba(255,106,0,0.9)] transition hover:bg-[#FF7D1F] disabled:cursor-not-allowed disabled:opacity-50"
         >
           Continue to Check title
