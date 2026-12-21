@@ -270,9 +270,9 @@ const WORKBENCH_SECTIONS: Record<Tab, { title: string; subtitle: string; guidanc
   },
   reports: {
     title: "Paid Reports",
-    subtitle: "Upload Lightstone, WinDeed, SG, zoning, title deed, or other source documents.",
+    subtitle: "Choose a provider or upload a Lightstone or WinDeed PDF.",
     guidance:
-      "Paid reports are optional confidence upgrades. Upload or attach evidence when you have it; the basic workflow still works without a purchase.",
+      "You can continue to zoning without buying a report.",
   },
   calculators: {
     title: "Strategy Lab",
@@ -2408,15 +2408,17 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
     if (stepId === "confirm-property") return;
     const current = readErfWorkspaceState(parcelId, undefined, userId).investigation;
     const skippedStepIds = Array.from(new Set([...current.skippedStepIds, stepId]));
+    const next = stepId === "title" ? "zoning" : null;
     setInvestigationPatch({
       skippedStepIds,
-      currentStepId: null,
+      currentStepId: next,
+      ...(next ? { intentionallyVisitedStepIds: Array.from(new Set([...current.intentionallyVisitedStepIds, next])) } : {}),
       lastMeaningfulActionAt: new Date().toISOString(),
     });
     setWorkflowFeedback(
       "Step skipped. Easy Erf will move to the next available investigation step.",
     );
-    navigateJourney("investigation", null);
+    navigateJourney("investigation", next);
     requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
   }
 
@@ -2816,7 +2818,8 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
   const isInvestigation = tab === "investigation";
   const expertWorkspaceOpen = !isOverview && !isInvestigation;
   const showWorkbenchNextStep =
-    expertWorkspaceOpen && tab !== "calculators" && tab !== "site-potential";
+    expertWorkspaceOpen && tab !== "calculators" && tab !== "site-potential" && tab !== "reports";
+  const hasOwnGuide = tab === "reports" || tab === "site-potential" || tab === "calculators";
   const workbenchIdentityLine = buildWorkbenchIdentityLine(normalizedParcel, canonicalUserAddress);
   const pageNextStep = buildWorkbenchPageNextStep(tab, {
     paidReportCount,
@@ -3162,7 +3165,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
               </p>
             </section>
 
-            <section className="mx-4 mt-3 rounded-[1.35rem] border border-[#0D1B2A]/10 bg-[#F7FBFF] px-4 py-3 shadow-[0_18px_42px_-36px_rgba(13,27,42,0.35)] md:mx-7">
+            {!hasOwnGuide && <section className="mx-4 mt-3 rounded-[1.35rem] border border-[#0D1B2A]/10 bg-[#F7FBFF] px-4 py-3 shadow-[0_18px_42px_-36px_rgba(13,27,42,0.35)] md:mx-7">
               <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">
@@ -3182,11 +3185,11 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
                   Add report documents
                 </button>
               </div>
-            </section>
+            </section>}
           </>
         )}
 
-        {expertWorkspaceOpen && tab !== "stoep-report" && (
+        {expertWorkspaceOpen && tab !== "stoep-report" && !hasOwnGuide && (
           <section className="mx-4 mt-4 rounded-[1.75rem] border border-[#0D1B2A]/10 bg-white/92 p-5 shadow-[0_18px_48px_-36px_rgba(13,27,42,0.42)] backdrop-blur md:mx-7 md:mt-7 md:p-6">
             <div className="inline-flex items-center rounded-full bg-[#0D1B2A] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-white ring-1 ring-[#0D1B2A]/10">
               Workbench / {activeSection.title}
@@ -3354,7 +3357,7 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
           </section>
         ) : null}
 
-        <div ref={dossierContentRef} className="px-5 pt-4">
+        <div ref={dossierContentRef} className={hasOwnGuide ? "px-2 pt-4 sm:px-5" : "px-5 pt-4"}>
           {tab === "investigation" && null}
 
           {tab === "research" && (
@@ -3419,11 +3422,17 @@ export function OfficialParcelPanel({ selection, onClose }: Props) {
             />
           )}
           {tab === "reports" && (
-            <ErfResearchDossier
-              parcel={normalizedParcel}
-              view="reports"
-              planningAssessment={planningAssessment}
-            />
+            <>
+              <ErfResearchDossier
+                parcel={normalizedParcel}
+                view="reports"
+                planningAssessment={planningAssessment}
+              />
+              <button type="button" onClick={() => continueGuidedFromExpert("title")}
+                className="my-4 min-h-12 w-full rounded-xl bg-teal-800 px-5 py-3 text-base font-semibold text-white sm:w-auto">
+                Back to Step 4 · Check title
+              </button>
+            </>
           )}
           {tab === "notes" && (
             <ErfResearchDossier

@@ -303,9 +303,19 @@ export function VacantLandBuildEnvelope({
 
   const edgeOptions = result.parcelPolygon.map((_, index) => index);
   const coverageAreaM2 = result.summary.theoreticalGroundFloorM2;
+  const { erfAreaM2, setbackEnvelopeAreaM2 } = result.summary;
+  const share =
+    answers.boundaryConfirmed &&
+    erfAreaM2 &&
+    erfAreaM2 > 0 &&
+    setbackEnvelopeAreaM2 != null &&
+    setbackEnvelopeAreaM2 >= 0 &&
+    setbackEnvelopeAreaM2 <= erfAreaM2
+      ? Math.round((100 * setbackEnvelopeAreaM2) / erfAreaM2)
+      : null;
 
   return (
-    <section className="rounded-[1.5rem] border border-[#0D1B2A]/10 bg-white p-6">
+    <section className="rounded-[1.5rem] border border-[#0D1B2A]/10 bg-white p-3 sm:p-6">
       {shared && (
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <button
@@ -332,20 +342,13 @@ export function VacantLandBuildEnvelope({
       )}
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">
-            Vacant land
-          </div>
-          <h3 className="mt-1 text-[15px] font-semibold tracking-tight text-[#0D1B2A]">
-            What could potentially be built here
+          <h3 className="text-xl font-semibold tracking-tight text-slate-900">
+            Check the map for {parcelLabel}
           </h3>
-          <p className="mt-1 max-w-2xl text-[12px] leading-5 text-[#64748B]">
-            Calculated from the official parcel boundary and the planning rules recorded for{" "}
-            {parcelLabel}. Nothing here is generated imagery, and nothing is an approval.
-          </p>
         </div>
         <span
           className={cn(
-            "rounded-full border px-3 py-1 text-[11px] font-semibold",
+            "rounded-full border px-3 py-1 text-sm font-semibold",
             STATE_TONE[result.state],
           )}
         >
@@ -353,30 +356,26 @@ export function VacantLandBuildEnvelope({
         </span>
       </header>
 
-      <p className="mt-3 rounded-2xl border border-[#0D1B2A]/10 bg-[#F7FBFF] px-4 py-3 text-[12px] leading-5 text-[#0D1B2A]/75">
+      <p className="mt-3 rounded-2xl border border-[#0D1B2A]/10 bg-[#F7FBFF] px-4 py-3 text-sm leading-5 text-[#0D1B2A]/75">
         {result.stateExplanation}
       </p>
 
       {resolved.invalidatedStoredDocumentSource && (
-        <p className="mt-3 rounded-2xl border border-[#FF6A00]/25 bg-[#FF6A00]/[0.06] px-4 py-3 text-[12px] leading-5 text-[#9a3412]">
+        <p className="mt-3 rounded-2xl border border-[#FF6A00]/25 bg-[#FF6A00]/[0.06] px-4 py-3 text-sm leading-5 text-[#9a3412]">
           A previously stored “Zoning document” selection was ignored: no property-matched zoning
           document has supplied the zone and numeric controls for this erf.
         </p>
       )}
 
       <section className="mt-5 rounded-2xl border border-[#0D1B2A]/10 bg-[#F7FBFF] px-4 py-3">
-        <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#64748B]">
-          Street frontage
-        </div>
-        <h3 className="mt-1 text-sm font-semibold text-[#0D1B2A]">
+        <h3 className="text-base font-semibold text-slate-900">
           Which property boundaries face a street?
         </h3>
-        <p className="mt-1 text-[12px] leading-5 text-[#0D1B2A]/72">
-          Select every property boundary that faces a street. Easy Erf may suggest a side from
-          nearby road geometry; your selections are saved as working site context, not verified
-          planning controls.
+        <p className="mt-2 text-base leading-6 text-slate-700">
+          Tap each street side on the map or choose its number below. If this is a corner plot, you
+          may need two sides. A suggested side still needs your review.
         </p>
-        <p className="mt-2 text-[11px] leading-5 text-[#64748B]">
+        <p className="mt-2 text-sm leading-5 text-[#64748B]">
           {streetFrontageConfirmed
             ? confirmedStreetEdgeIndexes.length
               ? `${confirmedStreetEdgeIndexes.length} street-facing boundary${confirmedStreetEdgeIndexes.length === 1 ? " is" : "ies are"} confirmed by you.${savedStreetName ? ` ${savedStreetName}.` : ""}`
@@ -388,45 +387,107 @@ export function VacantLandBuildEnvelope({
       </section>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-        {ring ? (
-          <SatelliteParcelMap
-            ring={ring}
-            result={result}
-            onRoadsDetected={setRoads}
-            selectableEdges
-            confirmedStreetEdgeIndexes={confirmedStreetEdgeIndexes}
-            suggestedStreetEdgeIndex={streetFrontageConfirmed ? null : detection.edgeIndex}
-            onEdgeSelect={toggleStreetFrontage}
-          />
-        ) : (
-          <div
-            role="status"
-            className="self-start rounded-2xl border border-amber-300 bg-amber-50 p-5 text-sm text-[#0D1B2A]"
-          >
-            <h4 className="font-semibold">
-              {geometryLoading
-                ? "Loading the exact official parcel boundary"
-                : "Parcel boundary could not be loaded for this erf."}
-            </h4>
-            <p className="mt-2">
-              Site Potential cannot draw or accept a build envelope until the parcel boundary is
-              available.
-            </p>
-            <p className="mt-2">
-              Build summary values remain working assumptions, not verified frontage, setbacks or
-              municipal approval.
-            </p>
-          </div>
-        )}
+        <div className="min-w-0 space-y-3">
+          {ring ? (
+            <SatelliteParcelMap
+              ring={ring}
+              result={result}
+              onRoadsDetected={setRoads}
+              selectableEdges
+              confirmedStreetEdgeIndexes={confirmedStreetEdgeIndexes}
+              suggestedStreetEdgeIndex={streetFrontageConfirmed ? null : detection.edgeIndex}
+              onEdgeSelect={toggleStreetFrontage}
+            />
+          ) : (
+            <div
+              role="status"
+              className="self-start rounded-2xl border border-amber-300 bg-amber-50 p-5 text-sm text-[#0D1B2A]"
+            >
+              <h4 className="font-semibold">
+                {geometryLoading
+                  ? "Loading the exact official parcel boundary"
+                  : "Parcel boundary could not be loaded for this erf."}
+              </h4>
+              <p className="mt-2">
+                Site Potential cannot draw or accept a build envelope until the parcel boundary is
+                available.
+              </p>
+              <p className="mt-2">
+                Build summary values remain working assumptions, not verified frontage, setbacks or
+                municipal approval.
+              </p>
+            </div>
+          )}
 
+          <Step index={1} title="Confirm the parcel boundary">
+            <label className="flex items-start gap-2 text-sm text-[#0D1B2A]/80">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-5 shrink-0 accent-teal-700"
+                checked={answers.boundaryConfirmed}
+                disabled={result.parcelPolygon.length < 3}
+                onChange={(event) => patch({ boundaryConfirmed: event.target.checked })}
+              />
+              <span>
+                The outline shown matches the erf I am investigating. Dimensions stay hidden until
+                this is confirmed.
+              </span>
+            </label>
+          </Step>
+
+          <Step index={2} title="Street-facing boundaries">
+            <p className="mb-3 text-sm leading-6 text-slate-700">
+              Select every side that faces a street. Tap again to remove it.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {edgeOptions.map((index) => {
+                const edge = result.edges[index];
+                const selected = confirmedStreetEdgeIndexes.includes(index);
+                return (
+                  <button
+                    key={index}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => toggleStreetFrontage(index)}
+                    className={cn(
+                      "min-h-11 rounded-xl border px-3 py-1.5 text-sm font-semibold transition",
+                      selected
+                        ? "border-[#FF6A00] bg-[#FF6A00]/10 text-[#9a3412]"
+                        : "border-[#0D1B2A]/15 bg-white text-[#0D1B2A] hover:border-[#0D1B2A]/30",
+                    )}
+                  >
+                    {selected ? "Street-facing · " : ""}Boundary {index + 1}
+                    {result.showsDimensions ? ` · ${edge?.lengthM ?? 0} m` : ""}
+                  </button>
+                );
+              })}
+              {edgeOptions.length === 0 && (
+                <p className="text-sm text-[#64748B]">
+                  No boundary geometry is loaded for this erf.
+                </p>
+              )}
+            </div>
+            <p className="mt-2 text-sm text-[#64748B]">
+              {resolved.fields.streetEdgeIndex.provenance}
+            </p>
+            <input
+              type="text"
+              value={answers.streetName ?? ""}
+              onChange={(event) => patch({ streetName: event.target.value || null })}
+              aria-label="Street name (optional)"
+              placeholder="Street name (optional)"
+              className="mt-3 w-full rounded-xl border border-[#0D1B2A]/15 px-3 py-2 text-base text-[#0D1B2A]"
+            />
+          </Step>
+        </div>
         <div className="rounded-2xl border border-[#0D1B2A]/10 bg-[#F7FBFF] p-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#64748B]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-bold uppercase tracking-[0.16em] text-[#64748B]">
               Build summary
             </div>
             <span
               className={cn(
-                "rounded-full border px-2 py-0.5 text-[10px] font-semibold",
+                "rounded-full border px-2 py-0.5 text-sm font-semibold",
                 STATE_TONE[result.state],
               )}
             >
@@ -438,6 +499,21 @@ export function VacantLandBuildEnvelope({
             </span>
           </div>
 
+          {share !== null && (
+            <figure className="mt-4 rounded-xl bg-[#102638] p-4 text-white">
+              <figcaption className="text-sm text-teal-200">Inside the building lines</figcaption>
+              <p className="mt-2 text-2xl font-semibold tabular-nums">
+                {setbackEnvelopeAreaM2} m² · {share}%
+              </p>
+              <div aria-hidden="true" className="my-3 h-3 overflow-hidden rounded-full bg-white/20">
+                <div className="h-full bg-teal-300" style={{ width: share + "%" }} />
+              </div>
+              <p className="text-sm leading-5 text-slate-200">
+                Share of the plot left after required gaps. Coverage and other restrictions can
+                reduce it further.
+              </p>
+            </figure>
+          )}
           <dl className="mt-3 divide-y divide-[#0D1B2A]/8">
             <SummaryRow
               label="Site area"
@@ -515,7 +591,7 @@ export function VacantLandBuildEnvelope({
 
           {result.summary.maxHeightM != null ? (
             <div className="mt-4 rounded-xl border border-[#0D1B2A]/10 bg-white p-3">
-              <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#64748B]">
+              <div className="text-sm font-bold uppercase tracking-[0.16em] text-[#64748B]">
                 Height limit
               </div>
               <div className="mt-2 flex items-end gap-3">
@@ -527,7 +603,7 @@ export function VacantLandBuildEnvelope({
                     }}
                   />
                 </div>
-                <div className="pb-1 text-[12px] leading-5 text-[#0D1B2A]/70">
+                <div className="pb-1 text-sm leading-5 text-[#0D1B2A]/70">
                   <span className="font-semibold text-[#0D1B2A]">
                     {result.summary.maxHeightM} m
                   </span>{" "}
@@ -537,7 +613,7 @@ export function VacantLandBuildEnvelope({
             </div>
           ) : null}
 
-          <p className="mt-3 text-[11px] leading-5 text-[#64748B]">
+          <p className="mt-3 text-sm leading-5 text-[#64748B]">
             Based on: {resolved.ruleSourceLabel}
           </p>
         </div>
@@ -545,13 +621,13 @@ export function VacantLandBuildEnvelope({
 
       {result.coverageFootprint ? (
         <div className="mt-4 rounded-2xl border border-[#0D1B2A]/10 bg-[#F7FBFF] px-4 py-3">
-          <div className="text-[12px] font-semibold text-[#0D1B2A]">
+          <div className="text-sm font-semibold text-[#0D1B2A]">
             {resolved.ruleStatus === "verified"
               ? "Maximum verified coverage"
               : "Derived footprint from working assumption"}
             : {result.coverageFootprint.areaM2} m²
           </div>
-          <p className="mt-1 text-[11px] leading-5 text-[#64748B]">
+          <p className="mt-1 text-sm leading-5 text-[#64748B]">
             {resolved.ruleStatus === "verified"
               ? null
               : "Coverage is using unverified planning-control assumptions. It is not an official property right or approval. "}
@@ -566,10 +642,10 @@ export function VacantLandBuildEnvelope({
       {prefill?.nextBestAction ? (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FF6A00]/25 bg-[#FF6A00]/[0.05] px-4 py-3">
           <div>
-            <div className="text-[12px] font-semibold text-[#0D1B2A]">
+            <div className="text-sm font-semibold text-[#0D1B2A]">
               {prefill.nextBestAction.title}
             </div>
-            <div className="mt-1 text-[11px] leading-5 text-[#64748B]">
+            <div className="mt-1 text-sm leading-5 text-[#64748B]">
               {prefill.nextBestAction.detail}
             </div>
           </div>
@@ -577,7 +653,7 @@ export function VacantLandBuildEnvelope({
             <button
               type="button"
               onClick={() => onOpenTab(prefill.nextBestAction!.actionTab)}
-              className="shrink-0 rounded-full bg-[#FF6A00] px-4 py-1.5 text-[11px] font-semibold text-white"
+              className="shrink-0 rounded-full bg-[#FF6A00] px-4 py-1.5 text-sm font-semibold text-white"
             >
               {prefill.nextBestAction.actionLabel}
             </button>
@@ -585,66 +661,12 @@ export function VacantLandBuildEnvelope({
         </div>
       ) : null}
 
-      <section
-        data-site-potential-acceptance={acceptance.accepted ? "accepted" : "pending"}
-        className={cn(
-          "mt-5 rounded-2xl border p-4",
-          acceptance.accepted
-            ? "border-emerald-300/60 bg-emerald-50"
-            : "border-[#FF6A00]/25 bg-[#FFF7ED]",
-        )}
-      >
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#64748B]">
-              Final Site Potential confirmation
-            </div>
-            <div className="mt-1 flex items-center gap-2 text-sm font-semibold text-[#0D1B2A]">
-              {acceptance.accepted ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : null}
-              {acceptance.accepted
-                ? "This exact envelope is accepted"
-                : acceptance.eligible
-                  ? "Review the map and accept this envelope"
-                  : "More information is required before acceptance"}
-            </div>
-            <p className="mt-2 max-w-3xl text-xs leading-5 text-[#64748B]">
-              {acceptance.accepted
-                ? "Guided Investigation and the Easy Erf Report can now reuse this exact map, street-side build lines and recorded assumptions. Changing any input clears this acceptance automatically."
-                : acceptance.eligible
-                  ? "Accept only after checking the parcel outline, street-facing boundaries and planning assumptions shown above. This remains theoretical and is not municipal approval."
-                  : "Confirm the boundary, review street-facing boundaries and provide enough planning inputs for a verified or estimated deterministic envelope."}
-            </p>
-          </div>
-          {!acceptance.accepted ? (
-            <button
-              type="button"
-              disabled={!acceptance.eligible}
-              onClick={() =>
-                shared
-                  ? void saveSharedInputs({
-                      ...overrides,
-                      acceptedInputSignature: acceptance.signature,
-                      acceptedAt: new Date().toISOString(),
-                    })
-                  : patch({
-                      acceptedInputSignature: acceptance.signature,
-                      acceptedAt: new Date().toISOString(),
-                    })
-              }
-              className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-full bg-[#FF6A00] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#FF7D1F] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
-            >
-              <CheckCircle2 className="h-4 w-4" /> Accept this Site Potential
-            </button>
-          ) : null}
-        </div>
-      </section>
-
       <details className="mt-6 rounded-2xl border border-[#0D1B2A]/10 bg-white">
-        <summary className="cursor-pointer rounded-2xl px-4 py-3 text-[12px] font-semibold text-[#0D1B2A]">
-          Review inputs and technical details
+        <summary className="cursor-pointer rounded-2xl px-4 py-3 text-sm font-semibold text-[#0D1B2A]">
+          <span>Review inputs and technical details</span> · Building lines, coverage and height
         </summary>
         <div className="border-t border-[#0D1B2A]/10 p-4">
-          <p className="mb-3 rounded-xl border border-[#0D1B2A]/10 bg-[#F7FBFF] px-3 py-2 text-[11px] leading-5 text-[#64748B]">
+          <p className="mb-3 rounded-xl border border-[#0D1B2A]/10 bg-[#F7FBFF] px-3 py-2 text-sm leading-5 text-[#64748B]">
             Fields are filled automatically from the planning rules resolved for this erf. Anything
             you change here is stored as your own assumption and always overrides the prefill.
           </p>
@@ -652,66 +674,6 @@ export function VacantLandBuildEnvelope({
             <BuildEnvelopeDiagram result={result} />
 
             <div className="space-y-4">
-              <Step index={1} title="Confirm the parcel boundary">
-                <label className="flex items-start gap-2 text-[12px] text-[#0D1B2A]/80">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={answers.boundaryConfirmed}
-                    disabled={result.parcelPolygon.length < 3}
-                    onChange={(event) => patch({ boundaryConfirmed: event.target.checked })}
-                  />
-                  <span>
-                    The outline shown matches the erf I am investigating. Dimensions stay hidden
-                    until this is confirmed.
-                  </span>
-                </label>
-              </Step>
-
-              <Step index={2} title="Street-facing boundaries">
-                <div className="flex flex-wrap gap-2">
-                  {edgeOptions.map((index) => {
-                    const edge = result.edges[index];
-                    const selected = confirmedStreetEdgeIndexes.includes(index);
-                    return (
-                      <button
-                        key={index}
-                        type="button"
-                        onClick={() => toggleStreetFrontage(index)}
-                        className={cn(
-                          "rounded-full border px-3 py-1.5 text-[11px] font-semibold transition",
-                          selected
-                            ? "border-[#FF6A00] bg-[#FF6A00]/10 text-[#9a3412]"
-                            : "border-[#0D1B2A]/15 bg-white text-[#0D1B2A] hover:border-[#0D1B2A]/30",
-                        )}
-                      >
-                        {selected ? "Street-facing · " : ""}Boundary {index + 1}
-                        {result.showsDimensions ? ` · ${edge?.lengthM ?? 0} m` : ""}
-                      </button>
-                    );
-                  })}
-                  {edgeOptions.length === 0 && (
-                    <p className="text-[12px] text-[#64748B]">
-                      No boundary geometry is loaded for this erf.
-                    </p>
-                  )}
-                </div>
-                <p className="mt-2 text-[11px] text-[#64748B]">
-                  {resolved.fields.streetEdgeIndex.provenance}
-                </p>
-                <p className="mt-2 text-[11px] text-[#64748B]">
-                  Select every boundary that faces a street. You can also select none when the map
-                  context does not support a street-facing boundary for this erf.
-                </p>
-                <input
-                  type="text"
-                  value={answers.streetName ?? ""}
-                  onChange={(event) => patch({ streetName: event.target.value || null })}
-                  placeholder="Street name (optional)"
-                  className="mt-3 w-full rounded-xl border border-[#0D1B2A]/15 px-3 py-2 text-[12px] text-[#0D1B2A]"
-                />
-              </Step>
-
               <Step index={3} title="Where do the build rules come from?">
                 <div className="grid gap-2">
                   {RULE_SOURCE_OPTIONS.map((option) => {
@@ -731,10 +693,10 @@ export function VacantLandBuildEnvelope({
                           disabled && "cursor-not-allowed opacity-50",
                         )}
                       >
-                        <span className="block text-[12px] font-semibold text-[#0D1B2A]">
+                        <span className="block text-sm font-semibold text-[#0D1B2A]">
                           {option.label}
                         </span>
-                        <span className="block text-[11px] text-[#64748B]">
+                        <span className="block text-sm text-[#64748B]">
                           {disabled
                             ? "Unavailable: no property-matched zoning document has supplied rules."
                             : option.body}
@@ -748,7 +710,7 @@ export function VacantLandBuildEnvelope({
                   value={answers.zoneLabel ?? ""}
                   onChange={(event) => patch({ zoneLabel: event.target.value || null })}
                   placeholder="Zone (e.g. Residential 1)"
-                  className="mt-3 w-full rounded-xl border border-[#0D1B2A]/15 px-3 py-2 text-[12px] text-[#0D1B2A]"
+                  className="mt-3 w-full rounded-xl border border-[#0D1B2A]/15 px-3 py-2 text-sm text-[#0D1B2A]"
                 />
               </Step>
 
@@ -801,9 +763,9 @@ export function VacantLandBuildEnvelope({
                       patch({ additionalDwellingRule: event.target.value || null })
                     }
                     placeholder="Additional dwelling rule (e.g. one second dwelling permitted)"
-                    className="w-full rounded-xl border border-[#0D1B2A]/15 px-3 py-2 text-[12px] text-[#0D1B2A]"
+                    className="w-full rounded-xl border border-[#0D1B2A]/15 px-3 py-2 text-sm text-[#0D1B2A]"
                   />
-                  <label className="flex items-center gap-2 text-[12px] text-[#0D1B2A]/80">
+                  <label className="flex items-center gap-2 text-sm text-[#0D1B2A]/80">
                     <input
                       type="checkbox"
                       checked={answers.additionalDwellingRequiresConsent}
@@ -822,7 +784,7 @@ export function VacantLandBuildEnvelope({
                   onChange={(event) => patch({ servitudeNotes: event.target.value || null })}
                   rows={2}
                   placeholder="Record any registered servitude, easement or no-build area you have confirmed."
-                  className="w-full rounded-xl border border-[#0D1B2A]/15 px-3 py-2 text-[12px] text-[#0D1B2A]"
+                  className="w-full rounded-xl border border-[#0D1B2A]/15 px-3 py-2 text-sm text-[#0D1B2A]"
                 />
               </Step>
             </div>
@@ -831,7 +793,7 @@ export function VacantLandBuildEnvelope({
       </details>
 
       {result.summary.knownConstraints.length > 0 && (
-        <ul className="mt-4 space-y-1 text-[12px] text-[#0D1B2A]/80">
+        <ul className="mt-4 space-y-1 text-sm text-[#0D1B2A]/80">
           {result.summary.knownConstraints.map((item) => (
             <li key={item} className="flex gap-2">
               <Ruler className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF6A00]" />
@@ -843,11 +805,11 @@ export function VacantLandBuildEnvelope({
 
       {result.missingInformation.length > 0 && (
         <div className="mt-4 rounded-2xl border border-[#0D1B2A]/12 bg-[#F7FBFF] p-4">
-          <div className="flex items-center gap-2 text-[12px] font-semibold text-[#0D1B2A]">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[#0D1B2A]">
             <Info className="h-4 w-4 text-[#FF6A00]" />
             Still to confirm for this erf
           </div>
-          <ul className="mt-2 grid gap-1 text-[12px] text-[#0D1B2A]/75 sm:grid-cols-2">
+          <ul className="mt-2 grid gap-1 text-sm text-[#0D1B2A]/75 sm:grid-cols-2">
             {result.missingInformation.map((item) => (
               <li key={item}>• {item}</li>
             ))}
@@ -856,12 +818,65 @@ export function VacantLandBuildEnvelope({
       )}
 
       {result.assumptions.length > 0 && (
-        <ul className="mt-3 space-y-1 text-[11px] leading-5 text-[#64748B]">
+        <ul className="mt-3 space-y-1 text-sm leading-5 text-[#64748B]">
           {result.assumptions.map((item) => (
             <li key={item}>{item}</li>
           ))}
         </ul>
       )}
+      <section
+        data-site-potential-acceptance={acceptance.accepted ? "accepted" : "pending"}
+        className={cn(
+          "mt-5 rounded-2xl border p-4",
+          acceptance.accepted
+            ? "border-emerald-300/60 bg-emerald-50"
+            : "border-[#FF6A00]/25 bg-[#FFF7ED]",
+        )}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="text-sm font-bold uppercase tracking-[0.16em] text-[#64748B]">
+              Final Site Potential confirmation
+            </div>
+            <div className="mt-1 flex items-center gap-2 text-sm font-semibold text-[#0D1B2A]">
+              {acceptance.accepted ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : null}
+              {acceptance.accepted
+                ? "This exact envelope is accepted"
+                : acceptance.eligible
+                  ? "Review the map and accept this envelope"
+                  : "More information is required before acceptance"}
+            </div>
+            <p className="mt-2 max-w-3xl text-sm leading-5 text-[#64748B]">
+              {acceptance.accepted
+                ? "Guided Investigation and the Easy Erf Report can now reuse this exact map, street-side build lines and recorded assumptions. Changing any input clears this acceptance automatically."
+                : acceptance.eligible
+                  ? "Accept only after checking the parcel outline, street-facing boundaries and planning assumptions shown above. This remains theoretical and is not municipal approval."
+                  : "Check the outline and the street sides above. Open Review inputs and technical details to fill in missing rules. If you are unsure, leave this check open."}
+            </p>
+          </div>
+          {!acceptance.accepted ? (
+            <button
+              type="button"
+              disabled={!acceptance.eligible}
+              onClick={() =>
+                shared
+                  ? void saveSharedInputs({
+                      ...overrides,
+                      acceptedInputSignature: acceptance.signature,
+                      acceptedAt: new Date().toISOString(),
+                    })
+                  : patch({
+                      acceptedInputSignature: acceptance.signature,
+                      acceptedAt: new Date().toISOString(),
+                    })
+              }
+              className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-teal-800 px-4 py-3 text-base font-semibold text-white transition hover:bg-teal-900 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+            >
+              <CheckCircle2 className="h-4 w-4" /> Accept this Site Potential
+            </button>
+          ) : null}
+        </div>
+      </section>
 
       <button
         type="button"
@@ -873,7 +888,7 @@ export function VacantLandBuildEnvelope({
           clearStoredBuildEnvelopeInputs(parcelId, userId);
           setOverrides({});
         }}
-        className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#0D1B2A]/15 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#0D1B2A] hover:bg-[#0D1B2A]/5"
+        className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#0D1B2A]/15 bg-white px-3 py-1.5 text-sm font-semibold text-[#0D1B2A] hover:bg-[#0D1B2A]/5"
       >
         <RotateCcw className="h-3.5 w-3.5" />
         Reset my answers
@@ -894,10 +909,10 @@ function Step({
   return (
     <div className="rounded-2xl border border-[#0D1B2A]/10 bg-white p-4">
       <div className="flex items-center gap-2">
-        <span className="grid h-5 w-5 place-items-center rounded-full bg-[#0D1B2A] text-[10px] font-bold text-white">
+        <span className="grid h-5 w-5 place-items-center rounded-full bg-[#0D1B2A] text-sm font-bold text-white">
           {index}
         </span>
-        <span className="text-[12px] font-semibold text-[#0D1B2A]">{title}</span>
+        <span className="text-sm font-semibold text-[#0D1B2A]">{title}</span>
       </div>
       <div className="mt-3">{children}</div>
     </div>
@@ -914,14 +929,14 @@ function NumberField({
   onChange: (value: number | null) => void;
 }) {
   return (
-    <label className="block text-[11px] font-semibold text-[#64748B]">
+    <label className="block text-sm font-semibold text-[#64748B]">
       {label}
       <input
         type="number"
         inputMode="decimal"
         value={value ?? ""}
         onChange={(event) => onChange(numberOrNull(event.target.value))}
-        className="mt-1 w-full rounded-xl border border-[#0D1B2A]/15 px-3 py-2 text-[12px] font-normal text-[#0D1B2A]"
+        className="mt-1 w-full rounded-xl border border-[#0D1B2A]/15 px-3 py-2 text-base font-normal text-[#0D1B2A]"
       />
     </label>
   );
@@ -931,10 +946,10 @@ function SummaryRow({ label, value, note }: { label: string; value: string; note
   return (
     <div className="py-2">
       <div className="flex items-baseline justify-between gap-3">
-        <dt className="text-[11px] font-semibold text-[#64748B]">{label}</dt>
+        <dt className="text-sm font-semibold text-[#64748B]">{label}</dt>
         <dd className="text-right text-[13px] font-semibold text-[#0D1B2A]">{value}</dd>
       </div>
-      {note ? <p className="mt-0.5 text-[10px] leading-4 text-[#64748B]">{note}</p> : null}
+      {note ? <p className="mt-0.5 text-sm leading-4 text-[#64748B]">{note}</p> : null}
     </div>
   );
 }

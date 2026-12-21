@@ -1,3 +1,5 @@
+import { scenarioValues } from "@/lib/research/homeBudget";
+
 export type ErfWorkspaceIdentityStatus = "none" | "checked" | "looks_correct" | "uncertain";
 
 export type SitePotentialMode =
@@ -788,7 +790,7 @@ export function chooseStrategyScenario(
     parcelId,
     label: scenario.label,
     strategy: scenario.strategy,
-    inputs: scenario.inputs,
+    inputs: scenarioValues(scenario.strategy, scenario.inputs),
     summary: scenario.summary,
     selected: true,
     savedAt: existingChosen?.savedAt ?? now,
@@ -806,7 +808,7 @@ export function chooseStrategyScenario(
   const workspace: ErfStrategyWorkspace = {
       ...currentWorkspace,
       activeStrategy: saved.strategy,
-      draftInputs: saved.inputs,
+      draftInputs: scenario.inputs,
       draftUpdatedAt: now,
       scenarios: next,
       chosenScenarioId: saved.id,

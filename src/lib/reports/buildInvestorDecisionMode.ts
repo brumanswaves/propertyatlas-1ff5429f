@@ -1,3 +1,4 @@
+import { calculateHomeBudget, isHomeStrategy } from "@/lib/research/homeBudget";
 import type { SavedMarketEvidence } from "@/features/marketEvidence/types";
 import {
   calculateBond,
@@ -268,6 +269,29 @@ function strategyCalculationStatus(strategy: StrategyAnalysis) {
 }
 
 export function analyzeStrategy(scenario: ErfStrategyScenario | null): StrategyAnalysis {
+  if (scenario && isHomeStrategy(scenario.strategy)) {
+    const budget = calculateHomeBudget(scenario.strategy, scenario.inputs);
+    const rows: InvestorNumberRow[] = [];
+    if (budget.price > 0)
+      rows.push(
+        moneyRow("acquisition-price", "Assumed acquisition price", budget.price, "User assumption"),
+      );
+    budget.totals?.results.forEach(([label, value], index) => {
+      rows.push(moneyRow("home-" + index, label, value, "Deterministic calculation"));
+    });
+    return {
+      supportedStrategy: true,
+      requiredInputsComplete: Boolean(budget.totals),
+      calculationAvailable: Boolean(budget.totals),
+      missingInputs: budget.issues,
+      warnings: budget.excluded.length
+        ? ["Costs excluded from the estimate: " + budget.excluded.join(", ")]
+        : [],
+      rows,
+      assumptions: budget.assumptions.map(([label, value]) => label + " · " + value),
+      needsMarket: ["comparable"],
+    };
+  }
   if (!scenario || !STRATEGY_KINDS.includes(scenario.strategy as StrategyKind)) {
     if (scenario) {
       return {

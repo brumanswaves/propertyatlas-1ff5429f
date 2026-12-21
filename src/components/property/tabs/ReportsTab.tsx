@@ -1,21 +1,13 @@
+import { LightstoneSearch, LIGHTSTONE_SEARCH } from "../investigation/LightstoneSearch";
 import { useRef, useState } from "react";
-import {
-  ExternalLink,
-  FileText,
-  Loader2,
-  ScanText,
-  Trash2,
-  Upload,
-} from "lucide-react";
+import { ExternalLink, FileText, Loader2, ScanText, Trash2, Upload } from "lucide-react";
 import { REPORT_CATALOG } from "@/lib/reports/catalog";
 import { ComplianceNotice } from "@/components/common/ComplianceNotice";
 import { SourceBadge } from "@/components/data/SourceBadge";
 import { useAuth } from "@/lib/auth/useAuth";
 import { supabase } from "@/integrations/supabase/client";
-import { openExternalUrl } from "@/lib/external";
 import type { SgDocumentResult } from "@/lib/research/sgDocument";
 import type { NormalizedOfficialParcel } from "@/lib/parcels/officialParcelId";
-import { CSG_OFFICIAL_URL } from "@/lib/external-urls";
 import { useErfFileVault } from "@/lib/workbench/useErfFileVault";
 import { buildErfAssetExpectedIdentityContext, type ErfAsset } from "@/lib/workbench/erfFileVault";
 import {
@@ -34,14 +26,13 @@ import { toast } from "sonner";
 type PaidReportProvider = "lightstone" | "windeed";
 
 const PAID_REPORT_PURCHASE_URLS: Record<PaidReportProvider, string> = {
-  lightstone: "https://www.lightstoneproperty.co.za/",
+  lightstone: LIGHTSTONE_SEARCH,
   windeed: "https://www.windeed.co.za/wpr/",
 };
 
 export function ReportsTab({
   parcelId,
   summary,
-  sgDoc,
   parcel,
 }: {
   parcelId: string;
@@ -90,28 +81,30 @@ export function ReportsTab({
     }
     const existing = paidReportForProvider(reportVault.assets, provider);
     if (existing) await reportVault.remove(existing);
-    const result = await reportVault.upload({
-      file,
-      fileName: file.name,
-      category: "paid_report",
-      assetType: `${provider}_report`,
-      sourceLabel:
-        provider === "lightstone"
-          ? "User uploaded Lightstone report"
-          : "User uploaded WinDeed report",
-      status: "uploaded_reference_only",
-      metadata: {
-        provider,
-        reportType: provider,
-        uploadedFor: "paid_reports_tab",
-        ...(parcel
-          ? { expectedIdentityContext: buildErfAssetExpectedIdentityContext(parcel) }
-          : {}),
-      },
-    }).catch((error: Error) => {
-      setUploadErrors((current) => ({ ...current, [provider]: error.message }));
-      return null;
-    });
+    const result = await reportVault
+      .upload({
+        file,
+        fileName: file.name,
+        category: "paid_report",
+        assetType: `${provider}_report`,
+        sourceLabel:
+          provider === "lightstone"
+            ? "User uploaded Lightstone report"
+            : "User uploaded WinDeed report",
+        status: "uploaded_reference_only",
+        metadata: {
+          provider,
+          reportType: provider,
+          uploadedFor: "paid_reports_tab",
+          ...(parcel
+            ? { expectedIdentityContext: buildErfAssetExpectedIdentityContext(parcel) }
+            : {}),
+        },
+      })
+      .catch((error: Error) => {
+        setUploadErrors((current) => ({ ...current, [provider]: error.message }));
+        return null;
+      });
     if (!result) return;
     if (!result.ok) {
       const message =
@@ -119,7 +112,7 @@ export function ReportsTab({
           ? "PDF is too large for the Erf File Vault."
           : result.reason === "empty_file"
             ? "That PDF is empty."
-          : "Upload a PDF report file.";
+            : "Upload a PDF report file.";
       setUploadErrors((current) => ({ ...current, [provider]: message }));
       toast.error(message);
       return;
@@ -163,7 +156,9 @@ export function ReportsTab({
     setConfirmingAssetId(asset.id);
     try {
       await reportVault.confirmIdentity(asset);
-      toast.success("Report attached as user-confirmed evidence. This is not official verification.");
+      toast.success(
+        "Report attached as user-confirmed evidence. This is not official verification.",
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "The report could not be confirmed.");
     } finally {
@@ -173,49 +168,73 @@ export function ReportsTab({
 
   return (
     <div className="space-y-5">
-      <div className="rounded-2xl border border-[#FF6A00]/25 bg-[#fff8ec] p-4">
-        <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">High-value evidence upgrade</div>
-        <h3 className="mt-1 text-base font-semibold tracking-tight text-[#0D1B2A]">One of the most important upgrades to your Easy Erf investigation</h3>
-        <p className="mt-2 text-sm leading-6 text-[#0D1B2A]/68">Free public data helps Easy Erf identify the land. A paid property report adds deeds, transaction and market context that can materially change a buying or development decision, including registered extent, title deed information, transfer history, municipal valuation, ownership context and comparable sales.</p>
-        <p className="mt-2 text-sm font-medium leading-6 text-[#0D1B2A]">For a serious property decision, Easy Erf strongly recommends adding one before relying on your final report or strategy.</p>
-      </div>
+      <section className="rounded-2xl bg-[#102638] p-5 text-white sm:p-7">
+        <p className="text-sm font-semibold text-teal-200">Step 4 · Optional evidence</p>
+        <h3 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
+          Which question do you want to answer?
+        </h3>
+        <ol className="mt-5 grid gap-4 text-base leading-6 md:grid-cols-3">
+          {[
+            "Choose one provider below. You don’t need both reports.",
+            "Check the erf, portion, location and price on the provider’s site before paying.",
+            "Download the PDF there. If your licence allows it, upload it here and return to Check title.",
+          ].map((instruction, index) => (
+            <li key={instruction} className="flex items-start gap-3">
+              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-teal-200 font-bold text-slate-900">
+                {index + 1}
+              </span>
+              {instruction}
+            </li>
+          ))}
+        </ol>
+        <p className="mt-5 border-t border-white/20 pt-4 text-sm text-slate-200">
+          Already have a PDF? Go straight to Upload PDF. You can also return to Step 4 and continue
+          to zoning for free.
+        </p>
+      </section>
 
-      <div className="grid gap-3">
+      <div className="grid items-start gap-4 lg:grid-cols-2">
         {reportCatalog.map((r) => {
           const provider = reportProviderForCatalogId(r.id);
           if (!provider) return null;
           return (
-            <article key={r.id} className="rounded-2xl border border-border bg-card p-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 items-start gap-2">
-                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-gradient-brand text-white">
-                    <FileText className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-semibold">{r.name}</div>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      {paidReportPurchaseDescription(provider)}
-                    </p>
-                    <div className="mt-1 text-[10px] text-muted-foreground">
-                      {r.providerHint} - purchase and download on the provider website
-                    </div>
-                  </div>
+            <article
+              key={r.id}
+              className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6"
+            >
+              <div className="flex items-center gap-2 text-base font-semibold text-teal-800">
+                <FileText className="size-5" /> {r.name}
+              </div>
+              <h4 className="mt-3 text-xl font-semibold leading-7 text-slate-950">
+                {provider === "lightstone"
+                  ? "What have similar homes sold for?"
+                  : "Who owns it and when did it change hands?"}
+              </h4>
+              <p className="mt-2 text-base leading-6 text-slate-600">
+                {paidReportPurchaseDescription(provider)}
+              </p>
+              {provider === "lightstone" ? (
+                <LightstoneSearch parcel={parcel} />
+              ) : (
+                <div className="mt-4">
+                  <a
+                    href={PAID_REPORT_PURCHASE_URLS[provider]}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => void recordOutboundPurchase(provider, r.id)}
+                    className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[#0D1B2A] px-4 py-2 text-sm font-semibold text-white"
+                  >
+                    Visit {providerLabel(provider)} <ExternalLink className="size-4" />
+                  </a>
+                  <p className="mt-2 text-sm text-slate-600">
+                    Opens a new tab. The provider charges separately.
+                  </p>
                 </div>
-                <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-emerald-800">Buy from provider</span>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-2.5">
-                <a href={PAID_REPORT_PURCHASE_URLS[provider]} target="_blank" rel="noopener noreferrer" onClick={() => void recordOutboundPurchase(provider, r.id)} className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[#0D1B2A] px-4 py-2 text-xs font-semibold text-white">
-                  Buy a Property Report <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-                <span className="inline-flex items-center text-xs text-muted-foreground">Payment happens on the provider's website. Easy Erf does not process it.</span>
-              </div>
+              )}
               {provider && (
                 <PaidReportUploadArea
                   provider={provider}
-                  attachment={
-                    paidReportForProvider(reportVault.assets, provider) ??
-                    null
-                  }
+                  attachment={paidReportForProvider(reportVault.assets, provider) ?? null}
                   error={
                     uploadErrors[provider] ??
                     (reportVault.signedIn ? undefined : "Sign in to save PDFs to the cloud vault.")
@@ -225,8 +244,7 @@ export function ReportsTab({
                   onRemove={removePaidReport}
                   reading={
                     readingAssetId ===
-                    (paidReportForProvider(reportVault.assets, provider)?.id ??
-                      null)
+                    (paidReportForProvider(reportVault.assets, provider)?.id ?? null)
                   }
                   onRead={(asset, retry) => void readDocument(asset, retry)}
                   confirming={
@@ -234,7 +252,6 @@ export function ReportsTab({
                     (paidReportForProvider(reportVault.assets, provider)?.id ?? null)
                   }
                   onConfirmIdentity={(asset) => void confirmPaidReportIdentity(asset)}
-
                 />
               )}
             </article>
@@ -242,18 +259,10 @@ export function ReportsTab({
         })}
       </div>
 
-      <div className="rounded-xl border border-dashed border-border bg-muted/30 px-3 py-2.5 text-[11px] leading-5 text-muted-foreground">
-        Easy Erf reads an uploaded report, cross-checks it against the official erf and brings usable evidence into the investigation. A property report strengthens due diligence but does not replace a certified title deed, municipal zoning confirmation or professional advice.
-        {!sgDoc?.shown && (
-          <button
-            type="button"
-            onClick={(e) => openExternalUrl(CSG_OFFICIAL_URL, e)}
-            className="ml-2 inline-flex items-center gap-1 font-semibold text-foreground hover:underline"
-          >
-            Open CSG official fallback <ExternalLink className="h-3 w-3" />
-          </button>
-        )}
-      </div>
+      <p className="text-base leading-6 text-slate-700">
+        Check that the document matches your erf before using any figures. For restrictions and
+        servitudes, ask for the title deed and have a conveyancer check it.
+      </p>
 
       <ComplianceNotice />
       <SourceBadge source="lightstone" />
@@ -273,8 +282,8 @@ function providerLabel(provider: PaidReportProvider) {
 
 function paidReportPurchaseDescription(provider: PaidReportProvider) {
   return provider === "lightstone"
-    ? "Purchase a once-off property report for valuation, comparable-sales and property context."
-    : "Purchase a property report for deeds-office, ownership, bond and transfer context.";
+    ? "Look for nearby sales and an estimated value. Compare the dates, sizes and locations with your plot."
+    : "Look for registered owners, transfer dates, prices and bonds. Check what the report includes before ordering.";
 }
 
 function paidReportForProvider(assets: ErfAsset[], provider: PaidReportProvider) {
@@ -328,24 +337,22 @@ function PaidReportUploadArea({
   const label = providerLabel(provider);
   const extractedIdentity = attachment ? erfAssetExtractedIdentity(attachment) : null;
   return (
-    <div className="mt-4 rounded-2xl border border-dashed border-[#FF6A00]/25 bg-[#fff8ec] p-3">
-      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+    <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+      <div className="flex flex-col gap-3">
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#B24A00]">
+          <div className="text-sm font-bold uppercase tracking-[0.16em] text-[#B24A00]">
             {label} report upload
           </div>
-          <p className="mt-1 text-[11px] leading-5 text-[#0D1B2A]/70">
-            Buy or download the {label} report, then upload the PDF here. Easy Erf stores it in this
-            erf file, reads supported evidence, checks the detected identity and keeps the original
-            available for review. You remain responsible for confirming the provider report is for
-            this property.
+          <p className="mt-1 text-sm leading-5 text-[#0D1B2A]/70">
+            Upload only if the provider permits storage and processing. The file is saved with this
+            erf. Review any extracted details against the original.
           </p>
         </div>
         <button
           type="button"
           disabled={uploading}
           onClick={() => inputRef.current?.click()}
-          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#0D1B2A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#142941]"
+          className="inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#142941]"
         >
           <Upload className="h-3.5 w-3.5" />
           {uploading ? "Uploading" : attachment ? "Replace PDF" : "Upload PDF"}
@@ -362,7 +369,7 @@ function PaidReportUploadArea({
         }}
       />
       {attachment ? (
-        <div className="mt-3 flex flex-col gap-2 rounded-xl border border-emerald-500/20 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900 md:flex-row md:items-center md:justify-between">
+        <div className="mt-3 flex flex-col gap-2 rounded-xl border border-emerald-500/20 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 md:flex-row md:items-center md:justify-between">
           <div>
             <div className="font-semibold">{attachment.original_file_name}</div>
             <div className="mt-0.5 text-emerald-900/70">
@@ -379,56 +386,79 @@ function PaidReportUploadArea({
                 Replace it with the correct report for this erf.
               </div>
             )}
-            {!reading && erfAssetIdentityMatchStatus(attachment) === "unverified" && !erfAssetIdentityUserConfirmed(attachment) && (
-              <div className="mt-2 rounded-lg border border-amber-300/55 bg-white/80 p-2 text-amber-950">
-                <div className="font-semibold">Read successfully - needs your confirmation</div>
-                <div className="mt-1">Detected: Erf {extractedIdentity?.erfNumber ?? "not stated"}, portion {extractedIdentity?.portionNumber ?? "not stated"}, {extractedIdentity?.streetAddress ?? extractedIdentity?.suburbOrTown ?? extractedIdentity?.municipality ?? "location not stated"}.</div>
-                <button type="button" disabled={confirming} onClick={() => onConfirmIdentity(attachment)} className="mt-2 inline-flex min-h-8 items-center rounded-full bg-[#0D1B2A] px-3 py-1 text-[10px] font-semibold text-white disabled:opacity-60">Yes, this report is for this erf</button>
-                <div className="mt-1 text-[10px]">This records user confirmation, not official verification.</div>
-              </div>
-            )}
+            {!reading &&
+              erfAssetIdentityMatchStatus(attachment) === "unverified" &&
+              !erfAssetIdentityUserConfirmed(attachment) && (
+                <div className="mt-2 rounded-lg border border-amber-300/55 bg-white/80 p-2 text-amber-950">
+                  <div className="font-semibold">Read successfully - needs your confirmation</div>
+                  <div className="mt-1">
+                    Detected: Erf {extractedIdentity?.erfNumber ?? "not stated"}, portion{" "}
+                    {extractedIdentity?.portionNumber ?? "not stated"},{" "}
+                    {extractedIdentity?.streetAddress ??
+                      extractedIdentity?.suburbOrTown ??
+                      extractedIdentity?.municipality ??
+                      "location not stated"}
+                    .
+                  </div>
+                  <button
+                    type="button"
+                    disabled={confirming}
+                    onClick={() => onConfirmIdentity(attachment)}
+                    className="mt-2 inline-flex min-h-8 items-center rounded-full bg-[#0D1B2A] px-3 py-1 text-sm font-semibold text-white disabled:opacity-60"
+                  >
+                    Yes, this report is for this erf
+                  </button>
+                  <div className="mt-1 text-sm">
+                    This records user confirmation, not official verification.
+                  </div>
+                </div>
+              )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            disabled={reading}
-            onClick={() =>
-              onRead(
-                attachment,
-                erfAssetExtractionStatus(attachment) === "failed" ||
-                  erfAssetExtractionStatus(attachment) === "partial" ||
-                  erfAssetIdentityMatchStatus(attachment) === "unverified",
-              )
-            }
-            className="inline-flex min-h-9 items-center justify-center gap-1 rounded-full border border-emerald-700/20 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-950 hover:bg-emerald-100 disabled:opacity-60"
-          >
-            {reading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanText className="h-3.5 w-3.5" />}
-            {reading
-              ? "Extracting"
-              : erfAssetIdentityMatchStatus(attachment) === "mismatch"
-                ? "Wrong property report"
-                : erfAssetExtractionStatus(attachment) === "failed"
-                  ? "Retry extraction"
-                  : erfAssetExtractionStatus(attachment) === "ready"
-                    ? "Report searchable"
-                    : "Read document"}
-          </button>
-          <button
-            type="button"
-            onClick={() => void onRemove(provider)}
-            className="inline-flex min-h-9 items-center justify-center gap-1 rounded-full border border-emerald-700/20 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-950 hover:bg-emerald-100"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Remove
-          </button>
+            <button
+              type="button"
+              disabled={reading}
+              onClick={() =>
+                onRead(
+                  attachment,
+                  erfAssetExtractionStatus(attachment) === "failed" ||
+                    erfAssetExtractionStatus(attachment) === "partial" ||
+                    erfAssetIdentityMatchStatus(attachment) === "unverified",
+                )
+              }
+              className="inline-flex min-h-9 items-center justify-center gap-1 rounded-full border border-emerald-700/20 bg-white px-3 py-1.5 text-sm font-semibold text-emerald-950 hover:bg-emerald-100 disabled:opacity-60"
+            >
+              {reading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ScanText className="h-3.5 w-3.5" />
+              )}
+              {reading
+                ? "Extracting"
+                : erfAssetIdentityMatchStatus(attachment) === "mismatch"
+                  ? "Wrong property report"
+                  : erfAssetExtractionStatus(attachment) === "failed"
+                    ? "Retry extraction"
+                    : erfAssetExtractionStatus(attachment) === "ready"
+                      ? "Report searchable"
+                      : "Read document"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void onRemove(provider)}
+              className="inline-flex min-h-9 items-center justify-center gap-1 rounded-full border border-emerald-700/20 bg-white px-3 py-1.5 text-sm font-semibold text-emerald-950 hover:bg-emerald-100"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Remove
+            </button>
           </div>
         </div>
       ) : (
-        <p className="mt-3 text-[11px] text-[#0D1B2A]/58">
+        <p className="mt-3 text-sm text-[#0D1B2A]/58">
           No {label} PDF uploaded yet. Uploads are stored in the cloud Erf File Vault for this erf.
         </p>
       )}
-      {error && <p className="mt-2 text-[11px] font-medium text-[#9A3A1A]">{error}</p>}
+      {error && <p className="mt-2 text-sm font-medium text-[#9A3A1A]">{error}</p>}
     </div>
   );
 }

@@ -612,11 +612,7 @@ export function ErfResearchDossier({
 
   if (view === "reports") {
     return (
-      <section className="rounded-2xl border border-border bg-card p-4">
-        <div>
-          <ReportsTab parcelId={parcel.id} summary={summary} sgDoc={sgDoc} parcel={parcel} />
-        </div>
-      </section>
+      <ReportsTab parcelId={parcel.id} summary={summary} sgDoc={sgDoc} parcel={parcel} />
     );
   }
 
@@ -637,8 +633,7 @@ export function ErfResearchDossier({
 
   if (view === "calculators") {
     return (
-        <section className="rounded-2xl border border-border bg-card p-4">
-          <SectionTitle>Strategy</SectionTitle>
+        <section>
           <StrategyLab
             parcel={parcel}
             parcelId={parcel.id}

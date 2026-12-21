@@ -1,3 +1,4 @@
+import { LightstoneSearch } from "./LightstoneSearch";
 import { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -39,6 +40,7 @@ interface GuidedTitleStepProps {
   parcel: NormalizedOfficialParcel;
   onContinue: () => void;
   onOpenPaidReports: () => void;
+  onSkip?: () => void;
 }
 
 function formatFileSize(bytes: number) {
@@ -67,7 +69,12 @@ function isUsableTitleEvidence(asset: ErfAsset) {
   );
 }
 
-export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: GuidedTitleStepProps) {
+export function GuidedTitleStep({
+  parcel,
+  onContinue,
+  onOpenPaidReports,
+  onSkip,
+}: GuidedTitleStepProps) {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const reportInputRef = useRef<HTMLInputElement | null>(null);
   const vault = useErfFileVault(parcel.id, ["title_deed", "paid_report"]);
@@ -251,22 +258,21 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
       <section className="rounded-[1.25rem] border border-[#0D1B2A]/10 bg-[#F8FAFC] p-4">
         <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">
-              Ownership and deeds evidence
-            </div>
-            <h4 className="mt-1 text-lg font-semibold tracking-tight text-[#0D1B2A]">
+            <div className="text-sm font-semibold text-teal-800">Step 4 · Check title</div>
+            <h4 className="mt-1 text-2xl font-semibold tracking-tight text-[#0D1B2A]">
               {vault.investigationOrderId
                 ? "Obtain and review the included property report"
                 : "Check who owns the plot and what limits its use"}
             </h4>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-[#0D1B2A]/66">
+            <p className="mt-2 max-w-3xl text-base leading-6 text-[#0D1B2A]/66">
               Ask the seller for the title deed. Check for restrictions and servitudes, such as a
-              neighbour’s right of way. Only upload a file you have permission to use.
+              neighbour’s right of way. Ask a conveyancer about unclear conditions.
+              {!vault.investigationOrderId && !canContinue && " No purchase is required."}
             </p>
           </div>
           <span
             className={cn(
-              "inline-flex w-fit items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold",
+              "inline-flex w-fit items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold",
               canContinue
                 ? "bg-emerald-100 text-emerald-800"
                 : currentAssets.length
@@ -284,6 +290,15 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
             {statusText}
           </span>
         </div>
+        {onSkip && !canContinue && !vault.investigationOrderId && (
+          <button
+            type="button"
+            onClick={onSkip}
+            className="mt-2 min-h-12 text-left text-base font-semibold text-teal-800 underline underline-offset-4"
+          >
+            Leave title open and go to zoning →
+          </button>
+        )}
       </section>
 
       {vault.investigationOrderId ? (
@@ -296,75 +311,77 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
             process where coverage is available. Record the findings in this customer file. If
             unavailable, record the source checked, date, outcome and limitation for the reviewer.
           </p>
-          <p className="mt-2 text-xs leading-5 text-[#0D1B2A]/62">
+          <p className="mt-2 text-sm leading-5 text-[#0D1B2A]/62">
             Process or share the original only where the provider license permits. A provider report
             is not the certified title deed or municipal approval.
           </p>
         </section>
       ) : (
-        <details className="rounded-xl border bg-slate-50 p-3">
-          <summary className="min-h-10 cursor-pointer text-sm font-semibold">
-            Where can I get a property report?
-          </summary>
-          <p className="mt-2 text-sm">
-            These optional reports cost extra. Check the erf, portion and location before ordering.
-            You can skip this check and return later.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <a
-              href="https://www.lightstoneproperty.co.za/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[#0D1B2A] px-4 py-2 text-xs font-semibold text-white"
+        <section className="rounded-2xl bg-[#102638] p-5 text-white sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-5">
+            <div className="max-w-xl">
+              <p className="text-sm font-semibold text-teal-200">
+                Optional · Separate provider fee
+              </p>
+              <h4 className="mt-1 text-xl font-semibold">Need a property report?</h4>
+              <p className="mt-2 text-base leading-6 text-slate-200">
+                Compare providers for ownership, transfer history or nearby sales. Opening the list
+                is free. If you buy a report, return here with the PDF.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenPaidReports}
+              className="inline-flex min-h-14 w-full items-center justify-center gap-3 rounded-xl bg-[#ff8739] px-5 py-3 text-base font-bold text-slate-950 hover:bg-orange-300 sm:w-auto"
             >
-              Buy from Lightstone <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-            <a
-              href="https://www.windeed.co.za/wpr/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-4 py-2 text-xs font-semibold text-[#0D1B2A]"
-            >
-              Buy from WinDeed <ExternalLink className="h-3.5 w-3.5" />
-            </a>
+              Open Paid Reports <span aria-hidden="true">→</span>
+            </button>
           </div>
-          <p className="mt-2 text-xs leading-5 text-[#0D1B2A]/62">
-            Payment happens on the provider's website. Easy Erf does not process it or claim a
-            referral relationship.
-          </p>
-
-          <p className="mt-3 text-xs leading-5 text-[#0D1B2A]/68">
-            A paid property report can provide ownership, transfer and deeds-level context, but it
-            may not be the certified title deed. A conveyancer or the Deeds Office may still be
-            needed for the actual deed and legal interpretation.
-          </p>
-        </details>
+          <details className="mt-3 border-t border-white/20 pt-1">
+            <summary className="cursor-pointer py-3 text-sm font-semibold">
+              Already know which provider to use?
+            </summary>
+            <p className="text-sm text-slate-200">
+              Check the erf, portion, location and fee before ordering.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <LightstoneSearch parcel={parcel} />
+              <a
+                href="https://www.windeed.co.za/wpr/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-12 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-4 py-2 text-sm font-semibold text-[#0D1B2A]"
+              >
+                Buy from WinDeed <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+            <p className="mt-3 text-sm text-slate-200">
+              You pay the provider directly. Easy Erf does not claim a referral relationship.
+            </p>
+          </details>
+        </section>
       )}
 
       <section className="rounded-[1.25rem] border border-[#0D1B2A]/10 bg-white p-4">
+        <h4 className="text-xl font-semibold">Already have a document?</h4>
+        <p className="mt-1 mb-4 text-base leading-6 text-slate-600">
+          Choose one file type below. Only upload a document you have permission to store here.
+        </p>
         <div className="grid gap-3 md:grid-cols-2">
           <div className="rounded-xl border border-[#0D1B2A]/8 bg-[#F8FAFC] p-4">
             <div className="inline-flex items-center gap-2 text-sm font-semibold text-[#0D1B2A]">
               <ShieldAlert className="h-4 w-4 text-[#FF6A00]" />
-              Upload the paid report PDF
+              Property report
             </div>
-            <p className="mt-2 text-xs leading-5 text-[#0D1B2A]/62">
-              A report uploaded in the Paid Reports workspace will appear here automatically because
-              both screens use the same private Erf File Vault.
+            <p className="mt-2 text-sm leading-5 text-[#0D1B2A]/62">
+              If you uploaded it in Paid Reports, it’s already here. Check the results below.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={onOpenPaidReports}
-                className="inline-flex min-h-10 items-center rounded-full border border-[#0D1B2A]/12 bg-white px-4 py-2 text-xs font-semibold text-[#0D1B2A]"
-              >
-                Open Paid Reports
-              </button>
-              <button
-                type="button"
                 disabled={!vault.signedIn}
                 onClick={() => reportInputRef.current?.click()}
-                className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[#FF6A00] px-4 py-2 text-xs font-semibold text-white disabled:opacity-55"
+                className="inline-flex min-h-12 items-center gap-2 rounded-full bg-[#0D1B2A] px-4 py-2 text-sm font-semibold text-white disabled:opacity-55"
               >
                 <Upload className="h-3.5 w-3.5" />
                 Upload paid report PDF
@@ -388,16 +405,16 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
               <FileSearch className="h-4 w-4 text-[#FF6A00]" />
               Add the actual title deed
             </div>
-            <p className="mt-2 text-xs leading-5 text-[#0D1B2A]/62">
-              Upload the certified deed or deeds-office document when available. This is the
-              recommended confidence upgrade when you currently have only a provider report.
+            <p className="mt-2 text-sm leading-5 text-[#0D1B2A]/62">
+              Look for rights of way and other restrictions in the deed. A provider report may leave
+              them out.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
                 disabled={!vault.signedIn}
                 onClick={() => titleInputRef.current?.click()}
-                className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[#0D1B2A] px-4 py-2 text-xs font-semibold text-white disabled:opacity-55"
+                className="inline-flex min-h-12 items-center gap-2 rounded-full bg-[#0D1B2A] px-4 py-2 text-sm font-semibold text-white disabled:opacity-55"
               >
                 <Upload className="h-3.5 w-3.5" />
                 Upload actual title deed
@@ -406,7 +423,7 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
                 href={GOVZA_DEEDS_GUIDANCE_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-4 py-2 text-xs font-semibold text-[#0D1B2A]"
+                className="inline-flex min-h-12 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-4 py-2 text-sm font-semibold text-[#0D1B2A]"
               >
                 Official deeds guidance
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -427,17 +444,17 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
         </div>
 
         {!vault.signedIn ? (
-          <p className="mt-3 rounded-xl border border-amber-300/45 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
+          <p className="mt-3 rounded-xl border border-amber-300/45 bg-amber-50 px-3 py-2 text-sm leading-5 text-amber-950">
             Sign in before uploading. You can still open Paid Reports or official deeds guidance.
           </p>
         ) : null}
         {vault.uploadState ? (
-          <p className="mt-3 rounded-xl border border-[#D9E6F2] bg-[#F7FBFF] px-3 py-2 text-xs text-[#0D1B2A]/66">
+          <p className="mt-3 rounded-xl border border-[#D9E6F2] bg-[#F7FBFF] px-3 py-2 text-sm text-[#0D1B2A]/66">
             Upload progress: {vault.uploadState.progress}% · {vault.uploadState.label}
           </p>
         ) : null}
         {vault.error ? (
-          <p className="mt-3 rounded-xl border border-red-300/40 bg-red-50 px-3 py-2 text-xs text-red-900">
+          <p className="mt-3 rounded-xl border border-red-300/40 bg-red-50 px-3 py-2 text-sm text-red-900">
             {vault.error}
           </p>
         ) : null}
@@ -449,7 +466,7 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
             <div>
               <h4 className="text-sm font-semibold text-amber-950">Paid report accepted</h4>
-              <p className="mt-1 text-xs leading-5 text-amber-950/75">
+              <p className="mt-1 text-sm leading-5 text-amber-950/75">
                 You can continue. Upload the actual title deed later to strengthen restrictions,
                 servitudes and deed-condition evidence.
               </p>
@@ -464,12 +481,12 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
             <h4 className="text-sm font-semibold text-[#0D1B2A]">
               Attached title and report evidence
             </h4>
-            <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/60">
+            <p className="mt-1 text-sm leading-5 text-[#0D1B2A]/60">
               Only readable files automatically matched to this erf or explicitly attached by you
               can complete the step.
             </p>
           </div>
-          <span className="text-xs font-semibold text-[#64748B]">
+          <span className="text-sm font-semibold text-[#64748B]">
             {currentAssets.length} file{currentAssets.length === 1 ? "" : "s"}
           </span>
         </div>
@@ -511,19 +528,19 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
                 >
                   <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                     <div className="min-w-0">
-                      <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#64748B]">
+                      <div className="text-sm font-bold uppercase tracking-[0.12em] text-[#64748B]">
                         {evidenceLabel(asset)}
                       </div>
                       <div className="mt-1 break-words text-sm font-semibold text-[#0D1B2A]">
                         {asset.original_file_name}
                       </div>
-                      <p className="mt-1 text-xs text-[#0D1B2A]/60">
+                      <p className="mt-1 text-sm text-[#0D1B2A]/60">
                         {formatFileSize(asset.size_bytes)} · Uploaded {formatDate(asset.created_at)}
                       </p>
                       <div className="mt-2 flex flex-wrap gap-2">
                         <span
                           className={cn(
-                            "rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.1em]",
+                            "rounded-full px-2.5 py-1 text-sm font-bold uppercase tracking-[0.1em]",
                             usable
                               ? "bg-emerald-600 text-white"
                               : identityStatus === "mismatch"
@@ -539,23 +556,23 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
                                 : "Matched and readable"
                               : erfAssetExtractionLabel(asset)}
                         </span>
-                        <span className="rounded-full bg-white/80 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[#0D1B2A]/68">
+                        <span className="rounded-full bg-white/80 px-2.5 py-1 text-sm font-bold uppercase tracking-[0.1em] text-[#0D1B2A]/68">
                           Identity: {identityStatus ?? "not checked"}
                         </span>
                       </div>
                       {usable && identityStatus === "unverified" && userConfirmed ? (
-                        <p className="mt-2 text-xs leading-5 text-amber-950">
+                        <p className="mt-2 text-sm leading-5 text-amber-950">
                           User-supported evidence. Document identity has not been independently
                           matched. This does not certify ownership or legal rights.
                         </p>
                       ) : null}
                       {erfAssetIdentityMatchReason(asset) ? (
-                        <p className="mt-2 text-xs leading-5 text-[#0D1B2A]/62">
+                        <p className="mt-2 text-sm leading-5 text-[#0D1B2A]/62">
                           {erfAssetIdentityMatchReason(asset)}
                         </p>
                       ) : null}
                       {canConfirm ? (
-                        <div className="mt-3 rounded-lg border border-amber-300/55 bg-white/75 p-3 text-xs leading-5 text-amber-950">
+                        <div className="mt-3 rounded-lg border border-amber-300/55 bg-white/75 p-3 text-sm leading-5 text-amber-950">
                           <p className="font-semibold">
                             Read successfully - needs your confirmation
                           </p>
@@ -572,12 +589,12 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
                             type="button"
                             disabled={confirmingAssetId === asset.id}
                             onClick={() => void confirmEvidenceIdentity(asset)}
-                            className="mt-2 inline-flex min-h-9 items-center rounded-full bg-[#0D1B2A] px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-60"
+                            className="mt-2 inline-flex min-h-9 items-center rounded-full bg-[#0D1B2A] px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-60"
                           >
                             Yes, this document is for or supports Erf{" "}
                             {parcel.erfNumber ?? "this erf"}
                           </button>
-                          <p className="mt-1 text-[11px]">
+                          <p className="mt-1 text-sm">
                             Recorded as user-confirmed evidence, not official verification.
                           </p>
                         </div>
@@ -589,7 +606,7 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
                           type="button"
                           disabled={reading}
                           onClick={() => void readEvidence(asset, retry)}
-                          className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-3 py-2 text-xs font-semibold text-[#0D1B2A] disabled:opacity-60"
+                          className="inline-flex min-h-12 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-3 py-2 text-sm font-semibold text-[#0D1B2A] disabled:opacity-60"
                         >
                           {reading ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -602,7 +619,7 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
                       <button
                         type="button"
                         onClick={() => void vault.open(asset)}
-                        className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-3 py-2 text-xs font-semibold text-[#0D1B2A]"
+                        className="inline-flex min-h-12 items-center gap-2 rounded-full border border-[#0D1B2A]/12 bg-white px-3 py-2 text-sm font-semibold text-[#0D1B2A]"
                       >
                         Open file
                         <ExternalLink className="h-3.5 w-3.5" />
@@ -611,7 +628,7 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
                         type="button"
                         disabled={removing}
                         onClick={() => void removeEvidence(asset)}
-                        className="inline-flex min-h-10 items-center gap-2 rounded-full border border-red-300/50 bg-white px-3 py-2 text-xs font-semibold text-red-800 disabled:opacity-60"
+                        className="inline-flex min-h-12 items-center gap-2 rounded-full border border-red-300/50 bg-white px-3 py-2 text-sm font-semibold text-red-800 disabled:opacity-60"
                       >
                         {removing ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -639,7 +656,7 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
             <div>
               <h4 className="text-sm font-semibold text-emerald-950">Extracted deeds evidence</h4>
-              <p className="mt-1 text-xs leading-5 text-emerald-950/70">
+              <p className="mt-1 text-sm leading-5 text-emerald-950/70">
                 Review each value against the original PDF. This is research support, not a legal
                 opinion.
               </p>
@@ -652,11 +669,11 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
                   key={`${claim.assetId}-${claim.domain}-${claim.key}-${claim.page ?? "na"}-${index}`}
                   className="rounded-xl border border-emerald-300/35 bg-white p-3"
                 >
-                  <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-800">
+                  <dt className="text-sm font-bold uppercase tracking-[0.12em] text-emerald-800">
                     {claim.label}
                   </dt>
                   <dd className="mt-1 text-sm font-semibold text-[#0D1B2A]">{claim.value}</dd>
-                  <p className="mt-1 text-[11px] leading-4 text-[#0D1B2A]/58">
+                  <p className="mt-1 text-sm leading-4 text-[#0D1B2A]/58">
                     {claim.evidenceType} · {claim.fileName}
                     {claim.page ? ` · Page ${claim.page}` : ""} · {claim.confidence} confidence
                   </p>
@@ -667,16 +684,31 @@ export function GuidedTitleStep({ parcel, onContinue, onOpenPaidReports }: Guide
         </section>
       ) : null}
 
-      <div className="flex justify-end">
-        <button
-          type="button"
-          disabled={!canContinue}
-          onClick={onContinue}
-          className="inline-flex min-h-11 items-center justify-center rounded-full bg-[#FF6A00] px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Continue to Confirm zoning
-        </button>
-      </div>
+      {!canContinue && onSkip && !vault.investigationOrderId ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-teal-50 p-4">
+          <p className="max-w-md text-base text-teal-950">
+            Continue for free and return to this check later. The title stays open in your report.
+          </p>
+          <button
+            type="button"
+            onClick={onSkip}
+            className="min-h-12 rounded-xl bg-teal-800 px-5 py-3 text-base font-semibold text-white"
+          >
+            Continue to zoning without a document
+          </button>
+        </div>
+      ) : (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={!canContinue}
+            onClick={onContinue}
+            className="min-h-12 rounded-xl bg-teal-800 px-5 py-3 text-base font-semibold text-white disabled:opacity-50"
+          >
+            Continue to Confirm zoning
+          </button>
+        </div>
+      )}
     </div>
   );
 }

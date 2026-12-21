@@ -1,8 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Save } from "lucide-react";
+import { ArrowDown, CheckCircle2, Home, Hammer, ChartNoAxesCombined, Save } from "lucide-react";
+import {
+  calculateHomeBudget,
+  homeFields,
+  isHomeStrategy,
+  type HomeBudget,
+  type HomeStrategy,
+} from "@/lib/research/homeBudget";
+import { HomeResults, MoneyComparison } from "./StrategyCharts";
 
 import { useAuth } from "@/lib/auth/useAuth";
-import { investigationSyncDecision, preserveInvestigationConflict, readInvestigationSyncBaseline, writeInvestigationSyncBaseline } from "@/lib/workbench/investigationSyncBaseline";
+import {
+  investigationSyncDecision,
+  preserveInvestigationConflict,
+  readInvestigationSyncBaseline,
+  writeInvestigationSyncBaseline,
+} from "@/lib/workbench/investigationSyncBaseline";
 import {
   calculateAcquisition,
   calculateBond,
@@ -37,15 +50,17 @@ import {
   strategyDefaultsFromPropertyFacts,
   type StrategyInputFact,
 } from "@/lib/research/strategyInputs";
-import { readStoredBuildEnvelopeInputs, parseStoredBuildEnvelopeInputs } from "@/lib/sitePotential/buildEnvelopeStore";
+import {
+  readStoredBuildEnvelopeInputs,
+  parseStoredBuildEnvelopeInputs,
+} from "@/lib/sitePotential/buildEnvelopeStore";
 import { useSharedInvestigationScope } from "@/lib/investigation/sharedInvestigationContext";
 import { workspaceFromSavedInvestigation } from "@/lib/workbench/savedInvestigationProjection";
 import { toSupabaseJson } from "@/lib/supabase/json";
 import { findPilotPlanningRecord } from "@/lib/sitePotential/pilotPlanningRecords";
 import { buildSitePotentialRulePrefill } from "@/lib/sitePotential/planningRuleAdapter";
 import { resolveSitePotentialInputs } from "@/lib/sitePotential/resolveSitePotentialInputs";
-import {
-} from "@/lib/sitePotential/sitePotentialStrategyDraftStore";
+import {} from "@/lib/sitePotential/sitePotentialStrategyDraftStore";
 import { cn } from "@/lib/utils";
 import { useErfFileVault } from "@/lib/workbench/useErfFileVault";
 import type { SavedMarketEvidence } from "@/features/marketEvidence/types";
@@ -73,6 +88,7 @@ import {
 import { useSavedMarketEvidence } from "@/features/marketEvidence/hooks/useSavedMarketEvidence";
 
 type StrategyType =
+  | HomeStrategy
   | "buy_hold"
   | "flip"
   | "development_sell"
@@ -87,8 +103,6 @@ interface StrategyOption {
   id: StrategyType;
   label: string;
   description: string;
-  bestFor: string;
-  keyOutput: string;
 }
 
 interface DealSnapshotModel {
@@ -114,64 +128,56 @@ const STRATEGY_OPTIONS: StrategyOption[] = [
     id: "buy_hold",
     label: "Buy and hold rental",
     description: "Test rent, vacancy, costs, debt and long-term cash flow.",
-    bestFor: "Long-term investors",
-    keyOutput: "Cash flow, NOI and yield",
   },
   {
     id: "flip",
     label: "Flip / renovate and resell",
     description: "Check renovation, holding, contingency and resale assumptions.",
-    bestFor: "Short-term resale plays",
-    keyOutput: "Profit, ROI and annualised ROI",
   },
   {
     id: "development_sell",
     label: "Development to sell",
     description: "Model land, build, planning, holding, exit costs and resale value.",
-    bestFor: "Build-and-sell projects",
-    keyOutput: "Project cost, margin and break-even sale price",
   },
   {
     id: "development_rent",
     label: "Development to rent",
     description: "Model a completed rental asset after development costs and holding period.",
-    bestFor: "Build-to-rent decisions",
-    keyOutput: "NOI, cash flow and net yield",
   },
   {
     id: "str_airbnb",
     label: "STR / Airbnb",
     description: "Estimate nightly revenue, occupancy, platform fees and operating costs.",
-    bestFor: "Short-term rental operators",
-    keyOutput: "Booked nights, net income and break-even occupancy",
   },
   {
     id: "brrrr",
     label: "BRRRR",
     description: "Buy, renovate, rent, refinance and check cash left in the deal.",
-    bestFor: "Refinance-led investors",
-    keyOutput: "Cash returned, equity and cash-on-cash return",
   },
   {
     id: "bond",
     label: "Bond / finance scenario",
     description: "Check monthly bond payment, debt service and break-even occupancy.",
-    bestFor: "Finance sensitivity",
-    keyOutput: "Payment, DSCR and interest cost",
   },
   {
     id: "land_bank",
     label: "Land bank / hold vacant land",
     description: "Estimate holding costs while keeping vacant land for future optionality.",
-    bestFor: "Vacant erf hold strategy",
-    keyOutput: "Holding cost and future value gap",
   },
   {
     id: "custom",
     label: "Custom scenario / other",
     description: "Capture a simple custom strategy with your own key assumptions.",
-    bestFor: "Unusual deals",
-    keyOutput: "Cash required, upside and notes",
+  },
+  {
+    id: "buy_live",
+    label: "Buy and live in it",
+    description: "Check upfront cash and monthly living costs.",
+  },
+  {
+    id: "renovate_live",
+    label: "Buy, renovate and live in it",
+    description: "Include the work and a buffer for unexpected costs.",
   },
 ];
 
@@ -183,6 +189,9 @@ function strategyDefaults(
   return {
     ...propertyDefaults,
     purchasePrice: price,
+    homePurchaseFees: "",
+    homeRenovationBudget: "",
+    homeContingencyPercent: "10",
     transferDuty: "",
     transferCosts: "",
     bondCosts: "",
@@ -367,8 +376,7 @@ export function deriveStrategyBuildAreaM2(input: {
   return {
     coverageFootprintM2: input.coverageFootprintM2,
     derivedTotalFloorAreaM2,
-    buildAreaM2:
-      input.explicitBuildAreaM2 || input.explicitFloorAreaM2 || derivedTotalFloorAreaM2,
+    buildAreaM2: input.explicitBuildAreaM2 || input.explicitFloorAreaM2 || derivedTotalFloorAreaM2,
     method: input.explicitBuildAreaM2
       ? "explicit_build_area"
       : input.explicitFloorAreaM2
@@ -382,6 +390,7 @@ export function deriveStrategyBuildAreaM2(input: {
 // eslint-disable-next-line react-refresh/only-export-components
 export function buildDealSnapshot(input: {
   active: StrategyType;
+  home?: HomeBudget | null;
   rental: ReturnType<typeof calculateBuyHold>;
   flip: ReturnType<typeof calculateFlip>;
   developmentSell: ReturnType<typeof calculateDevelopmentToSell>;
@@ -399,10 +408,23 @@ export function buildDealSnapshot(input: {
   biggestUncertainty: string;
 }): DealSnapshotModel {
   switch (input.active) {
+    case "buy_live":
+    case "renovate_live":
+      return {
+        eyebrow: "Home budget",
+        summary: "Upfront cash and monthly household costs",
+        uncertainty: "Actual buying fees, household bills and financing terms",
+        items: (input.home?.totals?.results ?? []).map(([label, value]) => [
+          label,
+          formatRand(value),
+        ]),
+        emphasis: [],
+      };
     case "buy_hold":
       return {
         eyebrow: "Rental hold",
-        summary: "Cash flow, NOI and yield from the saved rental assumptions.",
+        summary:
+          "Net operating income (NOI) is rent after vacancy and operating costs. Monthly cash flow also deducts bond payments.",
         uncertainty: "rent support, vacancy and operating costs",
         items: [
           ["Monthly cash flow", formatRand(input.rental.cashFlowAfterDebt)],
@@ -436,15 +458,32 @@ export function buildDealSnapshot(input: {
         uncertainty: input.biggestUncertainty,
         items: [
           ["Land / purchase price", formatRandOrMissing(input.developmentSell.costStack.landCost)],
-          ["Acquisition costs", formatRandOrMissing(input.developmentSell.costStack.acquisitionCosts)],
+          [
+            "Acquisition costs",
+            formatRandOrMissing(input.developmentSell.costStack.acquisitionCosts),
+          ],
           ["Build cost", formatRandOrMissing(input.buildCostModel.selectedBuildCost)],
-          ["Professional fees", formatRandOrMissing(input.developmentSell.costStack.professionalFees)],
-          ["Municipal / planning fees", formatRandOrMissing(input.developmentSell.costStack.municipalPlanningFees)],
+          [
+            "Professional fees",
+            formatRandOrMissing(input.developmentSell.costStack.professionalFees),
+          ],
+          [
+            "Municipal / planning fees",
+            formatRandOrMissing(input.developmentSell.costStack.municipalPlanningFees),
+          ],
           ["Contingency", formatRandOrMissing(input.developmentSell.costStack.contingencyAmount)],
           ["Finance / holding", formatRandOrMissing(input.developmentSell.costStack.holdingCost)],
-          ["Exit / selling costs", formatRandOrMissing(input.developmentSell.costStack.sellingCosts)],
+          [
+            "Exit / selling costs",
+            formatRandOrMissing(input.developmentSell.costStack.sellingCosts),
+          ],
           ["Total project cost", formatRandOrMissing(input.developmentSell.totalProjectCost)],
-          ["Expected GDV", formatRandOrMissing(input.developmentSell.breakEvenSalePrice + input.developmentSell.netProfit)],
+          [
+            "Expected GDV",
+            formatRandOrMissing(
+              input.developmentSell.breakEvenSalePrice + input.developmentSell.netProfit,
+            ),
+          ],
           ["Profit", formatRand(input.developmentSell.netProfit)],
           ["Return on cost", formatPercentOrMissing(input.developmentSell.returnOnCost)],
           ["Margin", formatPercentOrMissing(input.developmentSell.margin)],
@@ -529,11 +568,10 @@ export function buildDealSnapshot(input: {
     case "custom":
       return {
         eyebrow: "Custom scenario",
-        summary: "Custom assumptions are saved for the report without pretending the model knows the strategy.",
+        summary:
+          "Custom assumptions are saved for the report without pretending the model knows the strategy.",
         uncertainty: "custom assumptions need manual review",
-        items: [
-          ["Cash required", formatRandOrMissing(input.acquisition.totalCashRequired)],
-        ],
+        items: [["Cash required", formatRandOrMissing(input.acquisition.totalCashRequired)]],
         emphasis: [["Custom upside", "Set in assumptions"]],
       };
   }
@@ -548,11 +586,16 @@ async function persistStrategyWorkspaceToCloud(
   workspace: ErfStrategyWorkspace,
   expected: Record<string, unknown>,
 ) {
-  return patchSavedPropertyUserData(parcelId, {
-    normalizedParcelId: parcelId,
-    strategyWorkspace: workspace,
-    strategyWorkspaceUpdatedAt: workspace.draftUpdatedAt ?? new Date().toISOString(),
-  }, supabase, expected);
+  return patchSavedPropertyUserData(
+    parcelId,
+    {
+      normalizedParcelId: parcelId,
+      strategyWorkspace: workspace,
+      strategyWorkspaceUpdatedAt: workspace.draftUpdatedAt ?? new Date().toISOString(),
+    },
+    supabase,
+    expected,
+  );
 }
 
 async function activeSupabaseUserMatches(expectedUserId: string | null) {
@@ -595,6 +638,15 @@ export function StrategyLab({
   };
 }) {
   const isGuided = Boolean(guidedReturn);
+  const chooser = useRef<HTMLDivElement>(null);
+  const inputs = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  function moveTo(ref: { current: HTMLDivElement | null }) {
+    requestAnimationFrame(() => {
+      ref.current?.focus({ preventScroll: true });
+      ref.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+  }
   const actionAvailability = strategyLabActionAvailability(isGuided);
   const { user } = useAuth();
   const userId = user?.id ?? null;
@@ -602,10 +654,16 @@ export function StrategyLab({
   const isShared = Boolean(shared);
   const sharedRef = useRef(shared);
   sharedRef.current = shared;
-  const sharedPlanning = shared ? workspaceFromSavedInvestigation(parcelId, shared.snapshot.userData).planning : null;
+  const sharedPlanning = shared
+    ? workspaceFromSavedInvestigation(parcelId, shared.snapshot.userData).planning
+    : null;
   const { assets } = useErfFileVault(parcelId);
   const [manualZoneCode, setManualZoneCode] = useState<string | null>(() =>
-    sharedPlanning ? sharedPlanning.zoneCode : typeof window === "undefined" ? null : readStoredPlanningZone(parcelId, userId),
+    sharedPlanning
+      ? sharedPlanning.zoneCode
+      : typeof window === "undefined"
+        ? null
+        : readStoredPlanningZone(parcelId, userId),
   );
   useEffect(() => {
     if (isShared) {
@@ -613,8 +671,9 @@ export function StrategyLab({
       return;
     }
     const sync = (event?: Event) => {
-      const detail = (event as CustomEvent<{ parcelId?: string; userId?: string | null }> | undefined)
-        ?.detail;
+      const detail = (
+        event as CustomEvent<{ parcelId?: string; userId?: string | null }> | undefined
+      )?.detail;
       if (detail?.parcelId && detail.parcelId !== parcelId) return;
       if ((detail?.userId ?? null) !== userId) return;
       setManualZoneCode(readStoredPlanningZone(parcelId, userId));
@@ -625,7 +684,8 @@ export function StrategyLab({
   }, [isShared, parcelId, sharedPlanning?.zoneCode, userId]);
 
   const initialWorkspace = shared
-    ? strategyWorkspaceFromUserData(parcelId, shared.snapshot.userData) ?? createEmptyStrategyWorkspace(parcelId)
+    ? (strategyWorkspaceFromUserData(parcelId, shared.snapshot.userData) ??
+      createEmptyStrategyWorkspace(parcelId))
     : readStrategyWorkspace(parcelId, undefined, userId);
   const initialBuildEnvelopeOverrides = shared
     ? parseStoredBuildEnvelopeInputs(shared.snapshot.userData.buildEnvelopeInputs)
@@ -653,7 +713,9 @@ export function StrategyLab({
     shared ? initialWorkspace.scenarios : readStrategyScenarios(parcelId, undefined, userId),
   );
   const [chosenScenario, setChosenScenario] = useState(() =>
-    shared ? initialWorkspace.scenarios.find((item) => item.id === initialWorkspace.chosenScenarioId) ?? null
+    shared
+      ? (initialWorkspace.scenarios.find((item) => item.id === initialWorkspace.chosenScenarioId) ??
+        null)
       : getChosenStrategyScenario(parcelId, undefined, userId),
   );
   const [showChosenState, setShowChosenState] = useState(Boolean(chosenScenario));
@@ -796,7 +858,15 @@ export function StrategyLab({
     setStrategyConflict(false);
     setLastSavedAt(null);
     setSaveStatus(userId ? "loading" : "offline");
-  }, [documentZone, isShared, parcel, parcelId, pilotPlanningRecord, sitePotentialRulePrefill, userId]);
+  }, [
+    documentZone,
+    isShared,
+    parcel,
+    parcelId,
+    pilotPlanningRecord,
+    sitePotentialRulePrefill,
+    userId,
+  ]);
 
   useEffect(() => {
     setValues((current) => {
@@ -816,25 +886,50 @@ export function StrategyLab({
     const queue = createStrategyCloudSaveQueue({
       parcelId,
       userId,
-      canPersist: async () => (await activeSupabaseUserMatches(userId)) &&
-        activeScopeRef.current.userId === userId && activeScopeRef.current.parcelId === parcelId,
+      canPersist: async () =>
+        (await activeSupabaseUserMatches(userId)) &&
+        activeScopeRef.current.userId === userId &&
+        activeScopeRef.current.parcelId === parcelId,
       persist: async (workspace) => {
         if (!isShared) {
-          if (!loadedCloudUserData.current) throw new Error("The saved Strategy is still loading. Try again after it loads.");
-          const acknowledged = await persistStrategyWorkspaceToCloud(parcelId, workspace, loadedCloudUserData.current);
-          if (activeScopeRef.current.userId !== userId || activeScopeRef.current.parcelId !== parcelId) return;
+          if (!loadedCloudUserData.current)
+            throw new Error("The saved Strategy is still loading. Try again after it loads.");
+          const acknowledged = await persistStrategyWorkspaceToCloud(
+            parcelId,
+            workspace,
+            loadedCloudUserData.current,
+          );
+          if (
+            activeScopeRef.current.userId !== userId ||
+            activeScopeRef.current.parcelId !== parcelId
+          )
+            return;
           loadedCloudUserData.current = acknowledged;
-          if (userId) writeInvestigationSyncBaseline(window.localStorage, parcelId, userId, { strategyWorkspace: workspace }, "strategy");
+          if (userId)
+            writeInvestigationSyncBaseline(
+              window.localStorage,
+              parcelId,
+              userId,
+              { strategyWorkspace: workspace },
+              "strategy",
+            );
           return;
         }
         const scope = sharedRef.current;
-        if (!scope?.snapshot.canWork || scope.snapshot.parcelId !== parcelId) throw new Error("This investigation is no longer available for editing.");
+        if (!scope?.snapshot.canWork || scope.snapshot.parcelId !== parcelId)
+          throw new Error("This investigation is no longer available for editing.");
         const current = workspaceFromSavedInvestigation(parcelId, scope.snapshot.userData);
-        await scope.save(toSupabaseJson({
-          strategyWorkspace: workspace,
-          easyErfInvestigation: { ...current, calculatorStarted: true,
-            strategyScenarioCount: workspace.scenarios.length, chosenScenarioId: workspace.chosenScenarioId },
-        }));
+        await scope.save(
+          toSupabaseJson({
+            strategyWorkspace: workspace,
+            easyErfInvestigation: {
+              ...current,
+              calculatorStarted: true,
+              strategyScenarioCount: workspace.scenarios.length,
+              chosenScenarioId: workspace.chosenScenarioId,
+            },
+          }),
+        );
       },
     });
     cloudSaveQueueRef.current = queue;
@@ -887,12 +982,17 @@ export function StrategyLab({
     }
 
     setSaveStatus("loading");
-    waitForStrategyWrites(parcelId, userId).then(async () => !alive ? null : await supabase
-      .from("saved_properties")
-      .select("user_data")
-      .eq("user_id", userId)
-      .eq("parcel_id", parcelId)
-      .maybeSingle())
+    waitForStrategyWrites(parcelId, userId)
+      .then(async () =>
+        !alive
+          ? null
+          : await supabase
+              .from("saved_properties")
+              .select("user_data")
+              .eq("user_id", userId)
+              .eq("parcel_id", parcelId)
+              .maybeSingle(),
+      )
       .then((result) => {
         if (!alive || !result) return;
         const { data, error } = result;
@@ -905,14 +1005,19 @@ export function StrategyLab({
         const remote = strategyWorkspaceFromUserData(parcelId, data?.user_data);
         loadedCloudUserData.current = isRecord(data?.user_data) ? data.user_data : {};
         const local = readStrategyWorkspace(parcelId, undefined, userId);
-        const decision = investigationSyncDecision({ strategyWorkspace: local }, { strategyWorkspace: remote },
+        const decision = investigationSyncDecision(
+          { strategyWorkspace: local },
+          { strategyWorkspace: remote },
           readInvestigationSyncBaseline(window.localStorage, parcelId, userId, "strategy"),
-          Boolean(local.draftUpdatedAt || local.scenarios.length));
+          Boolean(local.draftUpdatedAt || local.scenarios.length),
+        );
         if (remote && decision === "conflict") {
           setStrategyConflict(true);
           loadedCloudUserData.current = null;
           setSaveStatus("failed");
-          setSaveError("This Strategy differs from the saved version. Both are retained; resolve the conflict before saving.");
+          setSaveError(
+            "This Strategy differs from the saved version. Both are retained; resolve the conflict before saving.",
+          );
           return;
         }
         const merged = writeStrategyWorkspace(
@@ -935,10 +1040,18 @@ export function StrategyLab({
         });
         setShowChosenState(Boolean(chosen));
         latestWorkspaceRef.current = merged;
-        if (remote && decision === "hydrate") writeInvestigationSyncBaseline(window.localStorage, parcelId, userId, { strategyWorkspace: remote }, "strategy");
+        if (remote && decision === "hydrate")
+          writeInvestigationSyncBaseline(
+            window.localStorage,
+            parcelId,
+            userId,
+            { strategyWorkspace: remote },
+            "strategy",
+          );
         const cloudMissing = !remote && Boolean(local.draftUpdatedAt || local.scenarios.length);
         const localHadNewer =
-          JSON.stringify(merged) !== JSON.stringify(remote ?? createEmptyStrategyWorkspace(parcelId));
+          JSON.stringify(merged) !==
+          JSON.stringify(remote ?? createEmptyStrategyWorkspace(parcelId));
         if (cloudMissing || localHadNewer) {
           queueCloudSave(merged, true);
           setSaveStatus(cloudMissing ? "migrated" : "saving");
@@ -956,51 +1069,92 @@ export function StrategyLab({
     if (!userId || isShared || loadingSavedStrategy) return;
     setLoadingSavedStrategy(true);
     try {
-      const { data, error } = await supabase.from("saved_properties").select("user_data")
-        .eq("user_id", userId).eq("parcel_id", parcelId).maybeSingle();
-      if (activeScopeRef.current.userId !== userId || activeScopeRef.current.parcelId !== parcelId) return;
-      if (error || !isRecord(data?.user_data)) throw new Error("The saved Strategy could not be read. Your draft is unchanged.");
+      const { data, error } = await supabase
+        .from("saved_properties")
+        .select("user_data")
+        .eq("user_id", userId)
+        .eq("parcel_id", parcelId)
+        .maybeSingle();
+      if (activeScopeRef.current.userId !== userId || activeScopeRef.current.parcelId !== parcelId)
+        return;
+      if (error || !isRecord(data?.user_data))
+        throw new Error("The saved Strategy could not be read. Your draft is unchanged.");
       const remote = strategyWorkspaceFromUserData(parcelId, data.user_data);
-      if (!remote) throw new Error("No readable saved Strategy was found. Your draft is unchanged.");
-      preserveInvestigationConflict(window.localStorage, parcelId, userId,
-        { strategyWorkspace: readStrategyWorkspace(parcelId, undefined, userId) }, { strategyWorkspace: remote });
-      if (!cloudSaveQueueRef.current?.discardPending()) throw new Error("A save is still settling. Both drafts are retained; try loading again after it finishes.");
+      if (!remote)
+        throw new Error("No readable saved Strategy was found. Your draft is unchanged.");
+      preserveInvestigationConflict(
+        window.localStorage,
+        parcelId,
+        userId,
+        { strategyWorkspace: readStrategyWorkspace(parcelId, undefined, userId) },
+        { strategyWorkspace: remote },
+      );
+      if (!cloudSaveQueueRef.current?.discardPending())
+        throw new Error(
+          "A save is still settling. Both drafts are retained; try loading again after it finishes.",
+        );
       loadedCloudUserData.current = data.user_data;
       writeStrategyWorkspace(parcelId, remote, undefined, userId);
-      writeInvestigationSyncBaseline(window.localStorage, parcelId, userId, { strategyWorkspace: remote }, "strategy");
+      writeInvestigationSyncBaseline(
+        window.localStorage,
+        parcelId,
+        userId,
+        { strategyWorkspace: remote },
+        "strategy",
+      );
       latestWorkspaceRef.current = remote;
       setSavedScenarios(remote.scenarios);
       setChosenScenario(getChosenStrategyScenario(parcelId, undefined, userId));
-      setActive(STRATEGY_OPTIONS.some((option) => option.id === remote.activeStrategy) ? remote.activeStrategy as StrategyType : "buy_hold");
-      setValues({ ...strategyDefaults(defaultPriceRef.current, propertyDefaultsRef.current), ...remote.draftInputs });
+      setActive(
+        STRATEGY_OPTIONS.some((option) => option.id === remote.activeStrategy)
+          ? (remote.activeStrategy as StrategyType)
+          : "buy_hold",
+      );
+      setValues({
+        ...strategyDefaults(defaultPriceRef.current, propertyDefaultsRef.current),
+        ...remote.draftInputs,
+      });
       setStrategyConflict(false);
       setSaveError(null);
       setSaveStatus("cloud-restored");
     } catch (failure) {
-      setSaveError(failure instanceof Error ? failure.message : "The saved Strategy could not be loaded.");
+      setSaveError(
+        failure instanceof Error ? failure.message : "The saved Strategy could not be loaded.",
+      );
       setSaveStatus("failed");
-    } finally { setLoadingSavedStrategy(false); }
+    } finally {
+      setLoadingSavedStrategy(false);
+    }
   }
 
-  function persistDraft(nextActive: StrategyType, nextValues: Record<string, string>, immediate = false) {
-    const workspace = isShared ? updateStrategyDraft(latestWorkspaceRef.current, {
-      activeStrategy: nextActive, draftInputs: nextValues,
-    }) : saveStrategyDraft(
-      parcelId,
-      {
-        activeStrategy: nextActive,
-        draftInputs: nextValues,
-      },
-      undefined,
-      userId,
-    );
+  function persistDraft(
+    nextActive: StrategyType,
+    nextValues: Record<string, string>,
+    immediate = false,
+  ) {
+    const workspace = isShared
+      ? updateStrategyDraft(latestWorkspaceRef.current, {
+          activeStrategy: nextActive,
+          draftInputs: nextValues,
+        })
+      : saveStrategyDraft(
+          parcelId,
+          {
+            activeStrategy: nextActive,
+            draftInputs: nextValues,
+          },
+          undefined,
+          userId,
+        );
     queueCloudSave(workspace, immediate);
     return workspace;
   }
 
   const n = (key: string) => toNumber(values[key]);
   const setValue = (key: string, value: string) => {
-    const next = { ...values, [key]: value };
+    const normalized =
+      isHomeStrategy(active) && /^\d[\d\s]*,\d{1,2}$/.test(value) ? value.replace(",", ".") : value;
+    const next = { ...values, [key]: normalized };
     setValues(next);
     persistDraft(active, next);
     setShowChosenState(false);
@@ -1092,16 +1246,15 @@ export function StrategyLab({
   const effectiveBuildCost = buildCostModel.selectedBuildCost;
   const developmentContingencyAmount = effectiveBuildCost * (n("contingencyPercent") / 100);
   const developmentHoldingCost = n("developmentDurationMonths") * n("monthlyHoldingCost");
-  const developmentCashRequired =
-    calculateDevelopmentCashRequired({
-      landCost: n("landCost"),
-      acquisitionCostsExcludingPurchase,
-      buildCost: effectiveBuildCost,
-      professionalFees: n("professionalFees"),
-      municipalPlanningFees: n("municipalPlanningFees"),
-      contingency: developmentContingencyAmount,
-      holdingFinanceCosts: developmentHoldingCost,
-    });
+  const developmentCashRequired = calculateDevelopmentCashRequired({
+    landCost: n("landCost"),
+    acquisitionCostsExcludingPurchase,
+    buildCost: effectiveBuildCost,
+    professionalFees: n("professionalFees"),
+    municipalPlanningFees: n("municipalPlanningFees"),
+    contingency: developmentContingencyAmount,
+    holdingFinanceCosts: developmentHoldingCost,
+  });
   const developmentSell = calculateDevelopmentToSell({
     landCost: n("landCost"),
     buildCost: effectiveBuildCost,
@@ -1237,8 +1390,11 @@ export function StrategyLab({
     buildCostModel.missingAssumptions[0] ??
     maximumOffer.missingAssumptions[0] ??
     "market support, planning controls and cost evidence";
+  const home = isHomeStrategy(active) ? calculateHomeBudget(active, values) : null;
+  const invalidHome = Boolean(home && !home.totals);
   const dealSnapshot = buildDealSnapshot({
     active,
+    home,
     rental,
     flip,
     developmentSell,
@@ -1258,6 +1414,9 @@ export function StrategyLab({
 
   const summary = (() => {
     switch (active) {
+      case "buy_live":
+      case "renovate_live":
+        return dealSnapshot.items;
       case "buy_hold":
         return [
           ["Monthly cash flow", formatRand(rental.cashFlowAfterDebt)],
@@ -1281,7 +1440,10 @@ export function StrategyLab({
           ["Maximum justified offer", formatRand(maximumOffer.maximumPurchasePrice)],
           ["Residual land value", formatRand(residualLandValue.residualLandValue)],
           ["Downside profit", formatRand(developmentSensitivity.downside.netProfit)],
-          ["Build cost method", buildCostModel.method === "calculated" ? "Area x rate" : "Direct input"],
+          [
+            "Build cost method",
+            buildCostModel.method === "calculated" ? "Area x rate" : "Direct input",
+          ],
         ];
       case "development_rent":
         return [
@@ -1349,6 +1511,7 @@ export function StrategyLab({
     setActive(id);
     persistDraft(id, values);
     setShowChosenState(false);
+    moveTo(inputs);
   }
 
   function reset() {
@@ -1359,18 +1522,17 @@ export function StrategyLab({
   }
 
   function saveScenario(asNew = false) {
+    if (invalidHome) throw new Error("Check the home budget inputs before saving.");
     const option = optionFor(active);
     const input = {
-        label: `${option.label} scenario`,
-        strategy: active,
-        inputs: values,
-        summary: summary.map(([label, value]) => ({ label, value })),
-      };
+      label: `${option.label} scenario`,
+      strategy: active,
+      inputs: values,
+      summary: summary.map(([label, value]) => ({ label, value })),
+    };
     const { scenario, scenarios, workspace } = isShared
       ? chooseStrategyScenario(latestWorkspaceRef.current, input, { asNew })
-      : saveStrategyScenario(parcelId, input,
-      { asNew, userId },
-    );
+      : saveStrategyScenario(parcelId, input, { asNew, userId });
     setSavedScenarios(scenarios);
     setChosenScenario(scenario);
     setShowChosenState(true);
@@ -1382,16 +1544,21 @@ export function StrategyLab({
     if (!guidedReturn) return;
     const queue = cloudSaveQueueRef.current;
     try {
-      await completeGuidedStrategyScenario(async () => {
-        const scenario = saveScenario();
-        await queue?.flush();
-        if (userId && queue?.getStatus().status !== "saved") {
-          throw new Error("Your draft is retained in this browser. Retry saving before continuing.");
-        }
-        return scenario;
-      }, () => {
-        if (queue === cloudSaveQueueRef.current) guidedReturn.onContinue();
-      });
+      await completeGuidedStrategyScenario(
+        async () => {
+          const scenario = saveScenario();
+          await queue?.flush();
+          if (userId && queue?.getStatus().status !== "saved") {
+            throw new Error(
+              "Your draft is retained in this browser. Retry saving before continuing.",
+            );
+          }
+          return scenario;
+        },
+        () => {
+          if (queue === cloudSaveQueueRef.current) guidedReturn.onContinue();
+        },
+      );
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "Save failed. Your draft is retained.");
     }
@@ -1401,81 +1568,65 @@ export function StrategyLab({
   const guidedAssumptionGroups = isGuided ? splitGuidedAssumptionGroups(active) : null;
 
   return (
-    <div className="space-y-5">
+    <div ref={chooser} tabIndex={-1} className="scroll-mt-24 space-y-5 outline-none">
       <section className="rounded-[1.5rem] border border-[#0D1B2A]/10 bg-[#F7FBFF] p-4">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">
-              {isGuided ? "Guided Investigation / Strategy" : "Strategy Lab"}
+            <div className="text-sm font-semibold text-teal-800">
+              {isGuided ? "Step 8 · Strategy" : "Strategy Lab"}
             </div>
-            <h3 className="mt-1 text-xl font-semibold tracking-tight text-[#0D1B2A]">
-              {isGuided ? "1. Choose a strategy" : "Choose a strategy for this erf"}
+            <h3 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">
+              1. Choose a strategy
             </h3>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-[#0D1B2A]/68">
-              {isGuided
-                ? "Choose how you would approach this property, then review the assumptions and results before saving one report scenario."
-                : "Every input autosaves as a draft for this erf. Save a scenario only when you want that version to feed the Easy Erf Report."}
+            <p className="mt-2 max-w-2xl text-base leading-6 text-slate-700">
+              Tap a plan to jump down to its calculator. Enter your figures, then scroll down to
+              review the result and save it to your report.
             </p>
-            <div className="mt-3 inline-flex rounded-full border border-[#0D1B2A]/10 bg-white px-3 py-1 text-[11px] font-semibold text-[#0D1B2A]/70">
-              {isGuided
-                ? "Choose strategy -> Assumptions -> Results"
-                : "Autosaved draft separate from chosen report scenario"}
-            </div>
+            <p className="mt-2 text-sm text-slate-600">
+              Your entries stay in a draft until you save a plan for your report.
+            </p>
+            {chosenScenario && (
+              <p className="mt-3 text-sm font-medium text-teal-800">
+                Currently in your report · {chosenScenario.label}
+              </p>
+            )}
           </div>
           {actionAvailability.showExpertScenarioManagement && (
             <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={reset}
-              className="rounded-full border border-[#0D1B2A]/10 bg-white px-3 py-2 text-[11px] font-semibold text-[#0D1B2A] hover:bg-[#fbf8f1]"
-            >
-              Reset assumptions
-            </button>
-            <button
-              type="button"
-              onClick={() => saveScenario()}
-              className="rounded-full bg-[#FF6A00] px-4 py-2 text-[11px] font-semibold text-white hover:bg-[#ff7d1f]"
-            >
-              <Save className="mr-1 inline h-3.5 w-3.5" />
-              Use this scenario in report
-            </button>
-            <button
-              type="button"
-              onClick={() => saveScenario(true)}
-              className="rounded-full border border-[#0D1B2A]/10 bg-white px-3 py-2 text-[11px] font-semibold text-[#0D1B2A] hover:bg-[#fbf8f1]"
-            >
-              Save as a new scenario
-            </button>
+              <button
+                type="button"
+                onClick={reset}
+                className="rounded-full border border-[#0D1B2A]/10 bg-white px-3 py-2 text-sm font-semibold text-[#0D1B2A] hover:bg-[#fbf8f1]"
+              >
+                Reset assumptions
+              </button>
+              <button
+                type="button"
+                disabled={invalidHome}
+                onClick={() => saveScenario()}
+                className="min-h-12 rounded-xl bg-teal-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                <Save className="mr-1 inline h-3.5 w-3.5" />
+                Use this scenario in report
+              </button>
+              <button
+                type="button"
+                disabled={invalidHome}
+                onClick={() => saveScenario(true)}
+                className="rounded-full border border-[#0D1B2A]/10 bg-white px-3 py-2 text-sm font-semibold text-[#0D1B2A] hover:bg-[#fbf8f1]"
+              >
+                Save as a new scenario
+              </button>
             </div>
           )}
         </div>
       </section>
 
-      {isGuided ? (
-        <section className="rounded-[1.25rem] border border-[#FF6A00]/25 bg-[#fff8ec] p-4">
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#B24A00]">
-            Guided Strategy
-          </div>
-          <h4 className="mt-2 text-lg font-semibold text-[#0D1B2A]">
-            One report-ready scenario
-          </h4>
-          <p className="mt-1 text-sm leading-6 text-[#0D1B2A]/70">
-            Your working inputs autosave as a draft. The completion action below intentionally
-            chooses the current scenario for the Easy Erf Report.
-          </p>
-          <div className="mt-3 text-xs font-semibold text-[#0D1B2A]/72">
-            {chosenScenario
-              ? `Current report scenario saved: ${chosenScenario.label}.`
-              : "No report scenario is chosen yet. Your draft remains editable."}
-          </div>
-        </section>
-      ) : null}
-
       {actionAvailability.showExpertScenarioManagement && showChosenState && chosenScenario && (
         <section className="rounded-[1.5rem] border border-emerald-200 bg-emerald-50 p-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div>
-              <div className="inline-flex items-center gap-2 rounded-full bg-emerald-600 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-white">
+              <div className="inline-flex items-center gap-2 rounded-full bg-emerald-600 px-3 py-1 text-sm font-bold uppercase tracking-[0.16em] text-white">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 Scenario chosen
               </div>
@@ -1489,7 +1640,7 @@ export function StrategyLab({
             <button
               type="button"
               onClick={() => setShowChosenState(false)}
-              className="rounded-full border border-emerald-700/20 bg-white px-4 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              className="rounded-full border border-emerald-700/20 bg-white px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100"
             >
               Choose another scenario
             </button>
@@ -1497,131 +1648,169 @@ export function StrategyLab({
         </section>
       )}
 
-      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {STRATEGY_OPTIONS.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            onClick={() => chooseStrategy(option.id)}
-            className={cn(
-              "group rounded-[1.5rem] border p-5 text-left transition",
-              active === option.id
-                ? "border-[#FF6A00]/70 bg-[#0D1B2A] text-white shadow-[0_24px_60px_-38px_rgba(13,27,42,0.8)]"
-                : "border-[#0D1B2A]/10 bg-white hover:border-[#FF6A00]/35 hover:shadow-[0_18px_45px_-38px_rgba(13,27,42,0.4)]",
+      {[true, false].map((forHome) => (
+        <section key={String(forHome)}>
+          <h4 className="mb-3 text-base font-bold text-slate-800">
+            {forHome ? "A home for me" : "Investment and finance"}
+          </h4>
+          <div className={cn("grid gap-2 sm:grid-cols-2", !forHome && "xl:grid-cols-3")}>
+            {STRATEGY_OPTIONS.filter((option) => isHomeStrategy(option.id) === forHome).map(
+              (option) => {
+                const Icon =
+                  option.id === "buy_live"
+                    ? Home
+                    : option.id === "renovate_live"
+                      ? Hammer
+                      : ChartNoAxesCombined;
+                const selected =
+                  active === option.id &&
+                  Boolean(latestWorkspaceRef.current.draftUpdatedAt || chosenScenario);
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => chooseStrategy(option.id)}
+                    className={cn(
+                      "flex items-start gap-3 rounded-xl border p-4 text-left transition-colors focus-visible:ring-2 focus-visible:ring-teal-700",
+                      selected
+                        ? "border-[#102638] bg-[#102638] text-white"
+                        : "border-slate-200 bg-white text-slate-950 hover:border-teal-600",
+                    )}
+                  >
+                    <Icon
+                      className={cn(
+                        "mt-1 size-5 shrink-0",
+                        selected ? "text-teal-200" : "text-teal-700",
+                      )}
+                    />
+                    <span className="flex-1">
+                      <span className="block text-base font-semibold leading-6">
+                        {option.label}
+                      </span>
+                      <span
+                        className={cn(
+                          "mt-1 block text-sm leading-5",
+                          selected ? "text-slate-200" : "text-slate-600",
+                        )}
+                      >
+                        {option.description}
+                      </span>
+                    </span>
+                    {selected ? (
+                      <CheckCircle2 className="mt-1 size-5 shrink-0 text-teal-200" />
+                    ) : (
+                      <ArrowDown className="mt-1 size-4 shrink-0 text-slate-500" />
+                    )}
+                  </button>
+                );
+              },
             )}
-          >
-            <div
-              className={cn(
-                "inline-flex rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em]",
-                active === option.id ? "bg-[#FF6A00] text-white" : "bg-[#FFF7ED] text-[#B24A00]",
-              )}
-            >
-              {active === option.id ? "Drafting" : "Strategy option"}
-            </div>
-            <div
-              className={cn(
-                "mt-4 text-base font-semibold",
-                active === option.id ? "text-white" : "text-[#0D1B2A]",
-              )}
-            >
-              {option.label}
-            </div>
-            <p
-              className={cn(
-                "mt-2 text-sm leading-6",
-                active === option.id ? "text-white/72" : "text-[#0D1B2A]/64",
-              )}
-            >
-              {option.description}
-            </p>
-            <div
-              className={cn(
-                "mt-4 grid gap-2 rounded-2xl border px-3 py-2 text-[11px]",
-                active === option.id
-                  ? "border-white/10 bg-white/[0.06] text-white/70"
-                  : "border-[#D9E6F2] bg-[#F7FBFF] text-[#0D1B2A]/60",
-              )}
-            >
-              <span>Best for: {option.bestFor}</span>
-              <span>Key output: {option.keyOutput}</span>
-            </div>
-          </button>
-        ))}
-      </section>
-
-      <section className="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
-        <PropertyInputFactsPanel facts={propertyInputFacts} values={values} />
-        <MarketContextPanel
-          subjectListing={subjectListing}
-          comparableCount={comparableEvidence.length}
-          averageComparablePrice={averageComparablePrice}
-        />
-      </section>
-
+          </div>
+        </section>
+      ))}
+      <details className="rounded-xl border border-slate-200 bg-white p-3">
+        <summary className="cursor-pointer py-2 text-base font-semibold">
+          Review saved property details and asking prices
+        </summary>
+        <section className="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
+          <PropertyInputFactsPanel facts={propertyInputFacts} values={values} />
+          <MarketContextPanel
+            subjectListing={subjectListing}
+            comparableCount={comparableEvidence.length}
+            averageComparablePrice={averageComparablePrice}
+          />
+        </section>
+      </details>
       <section className={cn("grid gap-4", !isGuided && "xl:grid-cols-[1.1fr_0.9fr]")}>
-        <div className="space-y-3 rounded-[1.5rem] border border-[#0D1B2A]/10 bg-white p-4">
+        <div
+          ref={inputs}
+          tabIndex={-1}
+          className="min-w-0 scroll-mt-24 space-y-3 rounded-2xl border border-slate-200 bg-white p-3 outline-none sm:p-5"
+        >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#64748B]">
-              {isGuided ? "2. Review assumptions" : "Assumptions"}
-            </div>
-            <h4 className="mt-1 text-lg font-semibold text-[#0D1B2A]">{activeOption.label}</h4>
-            <div
-              className={cn(
-                "mt-2 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-semibold",
-                saveStatus === "failed"
-                  ? "border-red-200 bg-red-50 text-red-700"
-                  : saveStatus === "saved" ||
-                      saveStatus === "cloud-restored" ||
-                      saveStatus === "migrated"
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                    : "border-[#D9E6F2] bg-white text-[#0D1B2A]/68",
+              <button
+                type="button"
+                onClick={() => moveTo(chooser)}
+                className="min-h-11 text-sm font-semibold text-teal-800 underline underline-offset-4"
+              >
+                ↑ Change strategy
+              </button>
+              <h4 className="text-xl font-semibold tracking-tight text-slate-950">
+                2. Enter your numbers
+              </h4>
+              <p className="mt-1 mb-2 text-base font-medium text-teal-800">{activeOption.label}</p>
+              <div
+                className={cn(
+                  "mt-2 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-sm font-semibold",
+                  saveStatus === "failed"
+                    ? "border-red-200 bg-red-50 text-red-700"
+                    : saveStatus === "saved" ||
+                        saveStatus === "cloud-restored" ||
+                        saveStatus === "migrated"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-[#D9E6F2] bg-white text-[#0D1B2A]/68",
+                )}
+              >
+                {userId ? saveStatusCopy(saveStatus, lastSavedAt) : "Draft on this browser only"}
+                {userId && (saveStatus === "failed" || saveStatus === "offline") && (
+                  <button
+                    type="button"
+                    onClick={flushStrategySave}
+                    className="rounded-full bg-red-600 px-2 py-0.5 text-sm font-bold text-white"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+              {saveError && saveStatus === "failed" && (
+                <p role="alert" className="mt-1 text-sm text-red-700">
+                  {saveError} Your browser draft is still kept locally.
+                </p>
               )}
-            >
-              {saveStatusCopy(saveStatus, lastSavedAt)}
-              {(saveStatus === "failed" || saveStatus === "offline") && (
+              {strategyConflict ? (
                 <button
                   type="button"
-                  onClick={flushStrategySave}
-                  className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white"
+                  disabled={loadingSavedStrategy}
+                  onClick={() => void loadSavedStrategy()}
+                  className="mt-2 text-sm font-semibold underline"
                 >
-                  Retry
+                  Keep a draft backup and load saved Strategy
                 </button>
-              )}
-            </div>
-            {saveError && saveStatus === "failed" && (
-              <p role="alert" className="mt-1 text-xs text-red-700">{saveError} Your browser draft is still kept locally.</p>
-            )}
-            {strategyConflict ? <button type="button" disabled={loadingSavedStrategy} onClick={() => void loadSavedStrategy()} className="mt-2 text-sm font-semibold underline">Keep a draft backup and load saved Strategy</button> : null}
-            <p className="mt-1 text-sm leading-6 text-[#0D1B2A]/62">
-              Adjust these assumptions before relying on the result.
-            </p>
+              ) : null}
+              <p className="mt-1 text-sm leading-6 text-[#0D1B2A]/62">
+                Check the prefilled numbers before using them. Sample rates are illustrative. Your
+                estimate updates below as you type.
+              </p>
             </div>
             {isGuided && (
               <button
                 type="button"
                 onClick={reset}
-                className="text-xs font-semibold text-[#0D1B2A]/60 underline decoration-[#0D1B2A]/25 underline-offset-4 hover:text-[#0D1B2A]"
+                className="text-sm font-semibold text-[#0D1B2A]/60 underline decoration-[#0D1B2A]/25 underline-offset-4 hover:text-[#0D1B2A]"
               >
                 Reset assumptions
               </button>
             )}
           </div>
-          {(guidedAssumptionGroups?.primary ?? fieldGroupsFor(active)).map((group) => (
-            <FieldGroup
-              key={group.title}
-              group={group}
-              values={values}
-              setValue={setValue}
-              onBlur={flushStrategySave}
-            />
-          ))}
+          {(home?.groups ?? guidedAssumptionGroups?.primary ?? fieldGroupsFor(active)).map(
+            (group) => (
+              <FieldGroup
+                key={group.title}
+                group={group}
+                values={values}
+                setValue={setValue}
+                onBlur={flushStrategySave}
+              />
+            ),
+          )}
           {guidedAssumptionGroups && guidedAssumptionGroups.advanced.length > 0 && (
             <details className="rounded-2xl border border-[#D9E6F2] bg-[#F7FBFF] p-3">
               <summary className="cursor-pointer text-sm font-semibold text-[#0D1B2A]">
                 Advanced assumptions
               </summary>
-              <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/58">
+              <p className="mt-1 text-sm leading-5 text-[#0D1B2A]/58">
                 Detailed costs, finance overrides and sensitivity inputs use the same draft values.
               </p>
               <div className="mt-3 space-y-3">
@@ -1637,105 +1826,170 @@ export function StrategyLab({
               </div>
             </details>
           )}
+          <button
+            type="button"
+            onClick={() => moveTo(results)}
+            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-teal-800 px-4 py-3 text-base font-semibold text-white"
+          >
+            Review my numbers <ArrowDown className="size-4" />
+          </button>
         </div>
-
-        <div className="space-y-3">
-          {isGuided && (
-            <DealSnapshotPanel
-              activeLabel={activeOption.label}
-              snapshot={dealSnapshot}
-              guidedStepLabel="3. Review the result"
-            />
-          )}
-          <section className="rounded-[1.5rem] border border-[#FF6A00]/20 bg-[#fff8ec] p-4">
-            <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">
-              {isGuided ? "Detailed outputs" : "Output panel"}
-            </div>
-            <h4 className="mt-1 text-lg font-semibold text-[#0D1B2A]">
-              {isGuided ? `${activeOption.label} outputs` : "Planning result"}
-            </h4>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              {summary.map(([label, value]) => (
-                <ResultTile key={label} label={label} value={value} />
-              ))}
-            </div>
-          </section>
-          <section className="rounded-[1.5rem] border border-[#0D1B2A]/10 bg-white p-4">
-            <h4 className="text-sm font-semibold text-[#0D1B2A]">Needs verification</h4>
-            <ul className="mt-3 space-y-2 text-sm leading-6 text-[#0D1B2A]/66">
-              {missingAssumptions.length ? (
-                missingAssumptions.map((item) => <li key={item}>Add or verify {item}.</li>)
-              ) : (
-                <li>Core assumptions are present, but still need source verification.</li>
-              )}
-              {riskNotes.map((note) => (
-                <li key={note}>{note}</li>
-              ))}
-            </ul>
-            {actionAvailability.showExpertScenarioManagement && (
-              <button
-                type="button"
-                onClick={() => saveScenario()}
-                className="mt-4 w-full rounded-full bg-[#0D1B2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#142941]"
-              >
-                Use this scenario in report
-              </button>
-            )}
-          </section>
-          {active === "development_sell" && (
+        <div
+          ref={results}
+          tabIndex={-1}
+          className="@container/results min-w-0 scroll-mt-24 space-y-3 outline-none"
+        >
+          {home ? (
+            <HomeResults budget={home} />
+          ) : (
             <>
-              <SensitivityPanel sensitivity={developmentSensitivity} />
-              <FormulaPanel
-                buildCostModel={buildCostModel}
-                maximumOffer={maximumOffer}
-                residualLandValue={residualLandValue}
-                pricePerM2={pricePerM2}
-              />
+              {isGuided && (
+                <h4 className="text-xl font-semibold tracking-tight">3. Review the result</h4>
+              )}
+              {active === "buy_hold" && n("monthlyRent") > 0 && (
+                <MoneyComparison
+                  title="Where the monthly rent goes"
+                  rows={[
+                    ["Rent after vacancy", rental.effectiveMonthlyIncome],
+                    ["Operating costs", rental.monthlyOperatingExpenses],
+                    ["Bond repayment", monthlyBond],
+                    ["Cash left after debt", rental.cashFlowAfterDebt],
+                  ]}
+                />
+              )}
+              {active === "flip" && n("expectedResalePrice") > 0 && n("purchasePrice") > 0 && (
+                <MoneyComparison
+                  title="Resale after costs"
+                  rows={[
+                    ["Net sale proceeds", flip.netSaleProceeds],
+                    ["Total project cost", flip.totalProjectCost],
+                    ["Profit", flip.profit],
+                  ]}
+                />
+              )}
+              {active === "bond" && loanAmount > 0 && (
+                <MoneyComparison
+                  title="Over the bond term"
+                  rows={[
+                    ["Amount borrowed", loanAmount],
+                    ["Total interest", bond.totalInterest],
+                  ]}
+                />
+              )}
+              {isGuided && (
+                <DealSnapshotPanel activeLabel={activeOption.label} snapshot={dealSnapshot} />
+              )}
+              <details
+                open={!isGuided}
+                className="rounded-2xl border border-slate-200 bg-white p-4"
+              >
+                <summary className="cursor-pointer text-base font-semibold">
+                  {isGuided ? "Detailed outputs" : "Planning result"}
+                </summary>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  {summary.map(([label, value]) => (
+                    <ResultTile key={label} label={label} value={value} />
+                  ))}
+                </div>
+              </details>
+              <section className="rounded-[1.5rem] border border-[#0D1B2A]/10 bg-white p-4">
+                <h4 className="text-sm font-semibold text-[#0D1B2A]">Needs verification</h4>
+                <ul className="mt-3 space-y-2 text-sm leading-6 text-[#0D1B2A]/66">
+                  {missingAssumptions.length ? (
+                    missingAssumptions.map((item) => <li key={item}>Add or verify {item}.</li>)
+                  ) : (
+                    <li>Core assumptions are present, but still need source verification.</li>
+                  )}
+                  {riskNotes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+                {actionAvailability.showExpertScenarioManagement && (
+                  <button
+                    type="button"
+                    disabled={invalidHome}
+                    onClick={() => saveScenario()}
+                    className="mt-4 w-full rounded-full bg-[#0D1B2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#142941]"
+                  >
+                    Use this scenario in report
+                  </button>
+                )}
+              </section>
+              {active === "development_sell" && (
+                <>
+                  <SensitivityPanel sensitivity={developmentSensitivity} />
+                  <FormulaPanel
+                    buildCostModel={buildCostModel}
+                    maximumOffer={maximumOffer}
+                    residualLandValue={residualLandValue}
+                    pricePerM2={pricePerM2}
+                  />
+                </>
+              )}
             </>
           )}
+          {home && !isGuided && (
+            <button
+              type="button"
+              disabled={invalidHome}
+              onClick={() => saveScenario()}
+              className="min-h-12 w-full rounded-xl bg-teal-800 px-4 py-3 font-semibold text-white disabled:opacity-50"
+            >
+              Use this scenario in report
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => moveTo(inputs)}
+            className="min-h-11 font-semibold text-teal-800 underline underline-offset-4"
+          >
+            ↑ Edit my numbers
+          </button>
         </div>
       </section>
 
-      {!isGuided && <DealSnapshotPanel activeLabel={activeOption.label} snapshot={dealSnapshot} />}
+      {!isGuided && !home && (
+        <DealSnapshotPanel activeLabel={activeOption.label} snapshot={dealSnapshot} />
+      )}
 
-      <div className="rounded-xl border border-dashed border-border bg-muted/30 p-3 text-[11px] text-muted-foreground">
-        {savedScenarios.length > 0
-          ? `${savedScenarios.length} saved strategy scenario${savedScenarios.length === 1 ? "" : "s"} on file. Only the chosen scenario feeds the Easy Erf Report.`
-          : "Your draft is autosaved, but the Easy Erf Report waits for you to save a chosen scenario."}
-        {actionAvailability.showDirectReport && savedScenarios.length > 0 && (
-          <button
-            type="button"
-            onClick={onOpenReport}
-            className="mt-3 inline-flex rounded-full bg-[#0D1B2A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#142941]"
-          >
-            Continue to Easy Erf Report
-          </button>
-        )}
-      </div>
+      {!isGuided && (
+        <div className="rounded-xl border border-dashed border-border bg-muted/30 p-3 text-sm text-muted-foreground">
+          {savedScenarios.length > 0
+            ? `${savedScenarios.length} saved strategy scenario${savedScenarios.length === 1 ? "" : "s"} on file. Only the chosen scenario feeds the Easy Erf Report.`
+            : "Your draft is autosaved, but the Easy Erf Report waits for you to save a chosen scenario."}
+          {actionAvailability.showDirectReport && savedScenarios.length > 0 && (
+            <button
+              type="button"
+              onClick={onOpenReport}
+              className="mt-3 inline-flex rounded-full bg-[#0D1B2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#142941]"
+            >
+              Continue to Easy Erf Report
+            </button>
+          )}
+        </div>
+      )}
       {isGuided ? (
         <section className="rounded-[1.25rem] border border-[#FF6A00]/25 bg-[#fff8ec] p-4">
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#B24A00]">
-            Guided completion · Strategy
-          </div>
-          <h4 className="mt-2 text-lg font-semibold text-[#0D1B2A]">
-            Use this scenario and continue
-          </h4>
-          <p className="mt-1 text-sm leading-6 text-[#0D1B2A]/70">
-            This saves the current assumptions as the scenario used in your Easy Erf Report, then
-            continues to Site Potential.
+          <h4 className="text-xl font-semibold text-slate-950">Ready for your report?</h4>
+          <p className="mt-2 text-base leading-6 text-slate-700">
+            {invalidHome
+              ? "Complete the missing or invalid amounts above before saving."
+              : "Save this plan and its figures to your report, then continue to Site Potential."}
+            {home?.excluded.length && home.totals ? " Blank costs will be excluded." : null}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => guidedReturn?.onBack()}
-              className="inline-flex min-h-10 items-center rounded-full border border-[#0D1B2A]/14 bg-white px-4 py-2 text-xs font-semibold text-[#0D1B2A] hover:border-[#FF6A00]/35"
+              className="inline-flex min-h-10 items-center rounded-full border border-[#0D1B2A]/14 bg-white px-4 py-2 text-sm font-semibold text-[#0D1B2A] hover:border-[#FF6A00]/35"
             >
               Back to Investigation
             </button>
             <button
               type="button"
               onClick={saveGuidedScenarioAndContinue}
-              className="inline-flex min-h-10 items-center rounded-full bg-[#FF6A00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#FF7D1F]"
+              disabled={invalidHome}
+              className="inline-flex min-h-12 items-center justify-center rounded-xl bg-[#102638] px-5 py-3 text-base font-semibold text-white disabled:opacity-50"
             >
               Use this scenario and continue
             </button>
@@ -1780,12 +2034,18 @@ const GUIDED_ADVANCED_ASSUMPTION_KEYS = new Set([
 ]);
 
 export function splitGuidedAssumptionGroups(strategy: StrategyType) {
+  if (isHomeStrategy(strategy))
+    return { primary: homeFields(strategy), advanced: [] as FieldGroupModel[] };
   const primary: FieldGroupModel[] = [];
   const advanced: FieldGroupModel[] = [];
 
   for (const group of fieldGroupsFor(strategy)) {
-    const primaryFields = group.fields.filter(([, key]) => !GUIDED_ADVANCED_ASSUMPTION_KEYS.has(key));
-    const advancedFields = group.fields.filter(([, key]) => GUIDED_ADVANCED_ASSUMPTION_KEYS.has(key));
+    const primaryFields = group.fields.filter(
+      ([, key]) => !GUIDED_ADVANCED_ASSUMPTION_KEYS.has(key),
+    );
+    const advancedFields = group.fields.filter(([, key]) =>
+      GUIDED_ADVANCED_ASSUMPTION_KEYS.has(key),
+    );
 
     if (primaryFields.length > 0) {
       primary.push({ ...group, fields: primaryFields });
@@ -1799,6 +2059,7 @@ export function splitGuidedAssumptionGroups(strategy: StrategyType) {
 }
 
 function fieldGroupsFor(strategy: StrategyType): FieldGroupModel[] {
+  if (isHomeStrategy(strategy)) return homeFields(strategy);
   const purchase: FieldGroupModel = {
     title: "Purchase / acquisition",
     helper: "Use your own purchase and transaction cost assumptions.",
@@ -1845,9 +2106,14 @@ function fieldGroupsFor(strategy: StrategyType): FieldGroupModel[] {
         finance,
         {
           title: "Long-term rental",
-          helper: "Vacancy, management and maintenance reserves drive the real cash flow.",
+          helper: "Enter rent and all regular bills. Use zero for costs that don’t apply.",
           fields: [
             ["Monthly rent", "monthlyRent"],
+            ["Monthly rates / taxes", "monthlyRates"],
+            ["Monthly levies", "monthlyLevies"],
+            ["Insurance", "insurance"],
+            ["Security", "security"],
+            ["Garden / pool", "gardenPool"],
             ["Other monthly income", "otherIncome"],
             ["Vacancy percent", "vacancyPercent"],
             ["Property management percent", "propertyManagementPercent"],
@@ -1891,7 +2157,8 @@ function fieldGroupsFor(strategy: StrategyType): FieldGroupModel[] {
         },
         {
           title: "Development costs",
-          helper: "Use either a direct build cost or build area x rate, plus professional and planning costs.",
+          helper:
+            "Use either a direct build cost or build area x rate, plus professional and planning costs.",
           fields: [
             ["Land cost", "landCost"],
             ["Direct build cost", "buildCost"],
@@ -1907,7 +2174,8 @@ function fieldGroupsFor(strategy: StrategyType): FieldGroupModel[] {
         },
         {
           title: "Timing, sale and target",
-          helper: "Set the resale value, exit costs and the return hurdle for max-offer and residual land value.",
+          helper:
+            "Set the resale value, exit costs and the return hurdle for max-offer and residual land value.",
           fields: [
             ["Development duration months", "developmentDurationMonths"],
             ["Monthly holding cost", "monthlyHoldingCost"],
@@ -2065,51 +2333,29 @@ function fieldGroupsFor(strategy: StrategyType): FieldGroupModel[] {
 function DealSnapshotPanel({
   activeLabel,
   snapshot,
-  guidedStepLabel,
 }: {
   activeLabel: string;
   snapshot: DealSnapshotModel;
-  guidedStepLabel?: string;
 }) {
   return (
-    <section className="rounded-[1.5rem] border border-[#0D1B2A]/10 bg-white p-4 shadow-[0_18px_60px_-48px_rgba(13,27,42,0.55)]">
-      {guidedStepLabel && (
-        <div className="mb-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">
-          {guidedStepLabel}
-        </div>
-      )}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div>
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF6A00]">
-            Deal Snapshot
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+      <p className="text-sm font-semibold text-teal-800">Deal Snapshot</p>
+      <h4 className="mt-1 text-xl font-semibold">{activeLabel}</h4>
+      <p className="mt-1 text-sm leading-6 text-slate-600">{snapshot.summary}</p>
+      <dl className="mt-3 grid gap-x-6 sm:grid-cols-2">
+        {[...snapshot.items, ...snapshot.emphasis].map(([label, value]) => (
+          <div
+            key={label}
+            className="flex flex-wrap items-baseline justify-between gap-x-2 border-t border-slate-100 py-3"
+          >
+            <dt className="text-sm text-slate-700">{label}</dt>
+            <dd className="text-base font-semibold tabular-nums text-slate-950">{value}</dd>
           </div>
-          <h4 className="mt-1 text-lg font-semibold text-[#0D1B2A]">
-            {activeLabel} decision frame
-          </h4>
-          <p className="mt-1 text-sm leading-6 text-[#0D1B2A]/64">
-            {snapshot.summary} Inputs remain editable assumptions until supported by evidence.
-            Easy Erf does the arithmetic here; it does not let AI invent financial figures.
-          </p>
-        </div>
-        <div className="rounded-2xl border border-[#FF6A00]/20 bg-[#FFF7ED] px-4 py-3 text-xs text-[#7C2D12]">
-          <div className="font-bold uppercase tracking-[0.14em]">Biggest uncertainty</div>
-          <div className="mt-1 text-sm font-semibold normal-case tracking-normal text-[#0D1B2A]">
-            {snapshot.uncertainty}
-          </div>
-        </div>
-      </div>
-      <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-        {snapshot.items.map(([label, value]) => (
-          <ResultTile key={label} label={label} value={value} />
         ))}
-      </div>
-      {snapshot.emphasis.length > 0 && (
-        <div className="mt-4 grid gap-2 md:grid-cols-2">
-          {snapshot.emphasis.map(([label, value]) => (
-            <ResultTile key={label} label={label} value={value} />
-          ))}
-        </div>
-      )}
+      </dl>
+      <p className="mt-2 rounded-xl bg-slate-50 p-3 text-sm leading-5 text-slate-700">
+        <strong>Check first</strong> · {snapshot.uncertainty}
+      </p>
     </section>
   );
 }
@@ -2123,7 +2369,7 @@ function PropertyInputFactsPanel({
 }) {
   return (
     <section className="rounded-[1.5rem] border border-[#0D1B2A]/10 bg-white p-4">
-      <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#64748B]">
+      <div className="text-sm font-bold uppercase tracking-[0.16em] text-[#64748B]">
         Property-derived inputs
       </div>
       <h4 className="mt-1 text-lg font-semibold text-[#0D1B2A]">
@@ -2142,24 +2388,29 @@ function PropertyInputFactsPanel({
             fact.originalPropertyValue != null &&
             Number(draftValue) !== fact.originalPropertyValue;
           return (
-            <article key={fact.key} className="rounded-2xl border border-[#D9E6F2] bg-[#F7FBFF] p-3">
+            <article
+              key={fact.key}
+              className="rounded-2xl border border-[#D9E6F2] bg-[#F7FBFF] p-3"
+            >
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="text-sm font-semibold text-[#0D1B2A]">{fact.label}</div>
                   <div className="mt-1 text-xl font-bold tabular-nums text-[#0D1B2A]">
-                    {fact.value == null ? "Not yet verified" : formatNumber(fact.value, ` ${fact.unit}`)}
+                    {fact.value == null
+                      ? "Not yet verified"
+                      : formatNumber(fact.value, ` ${fact.unit}`)}
                   </div>
                 </div>
                 <span
                   className={cn(
-                    "rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em]",
+                    "rounded-full border px-2.5 py-1 text-sm font-bold uppercase tracking-[0.12em]",
                     INPUT_STATE_TONE[fact.state],
                   )}
                 >
                   {INPUT_STATE_LABEL[fact.state]}
                 </span>
               </div>
-              <div className="mt-3 text-xs leading-5 text-[#0D1B2A]/62">
+              <div className="mt-3 text-sm leading-5 text-[#0D1B2A]/62">
                 <div>Source: {fact.source}</div>
                 <div>{fact.evidence}</div>
                 {draftChanged && (
@@ -2190,7 +2441,7 @@ function MarketContextPanel({
 }) {
   return (
     <section className="rounded-[1.5rem] border border-[#0D1B2A]/10 bg-[#F7FBFF] p-4">
-      <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#64748B]">
+      <div className="text-sm font-bold uppercase tracking-[0.16em] text-[#64748B]">
         Market context
       </div>
       <h4 className="mt-1 text-lg font-semibold text-[#0D1B2A]">
@@ -2204,10 +2455,12 @@ function MarketContextPanel({
         <ResultTile label="Comparable evidence" value={`${comparableCount} saved`} />
         <ResultTile
           label="Average comparable asking price"
-          value={averageComparablePrice > 0 ? formatRand(averageComparablePrice) : "Not enough data"}
+          value={
+            averageComparablePrice > 0 ? formatRand(averageComparablePrice) : "Not enough data"
+          }
         />
       </div>
-      <p className="mt-3 text-xs leading-5 text-[#0D1B2A]/60">
+      <p className="mt-3 text-sm leading-5 text-[#0D1B2A]/60">
         Asking prices and comparable evidence help frame the decision, but they are not verified
         valuations. Save supporting evidence before relying on market outputs.
       </p>
@@ -2222,16 +2475,18 @@ function SensitivityPanel({
 }) {
   return (
     <section className="rounded-[1.5rem] border border-[#0D1B2A]/10 bg-white p-4">
-      <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#64748B]">
+      <div className="text-sm font-bold uppercase tracking-[0.16em] text-[#64748B]">
         Sensitivity
       </div>
-      <h4 className="mt-1 text-sm font-semibold text-[#0D1B2A]">Red / base / green outcome</h4>
-      <div className="mt-3 grid gap-2">
-        <ResultTile label="Downside profit" value={formatRand(sensitivity.downside.netProfit)} />
-        <ResultTile label="Base profit" value={formatRand(sensitivity.base.netProfit)} />
-        <ResultTile label="Upside profit" value={formatRand(sensitivity.upside.netProfit)} />
-      </div>
-      <p className="mt-3 text-xs leading-5 text-[#0D1B2A]/60">
+      <MoneyComparison
+        title="Profit under three scenarios"
+        rows={[
+          ["Downside profit", sensitivity.downside.netProfit],
+          ["Base profit", sensitivity.base.netProfit],
+          ["Upside profit", sensitivity.upside.netProfit],
+        ]}
+      />
+      <p className="mt-3 text-sm leading-5 text-[#0D1B2A]/60">
         Downside: {sensitivity.assumptions.downside}. Upside: {sensitivity.assumptions.upside}.
       </p>
     </section>
@@ -2251,11 +2506,13 @@ function FormulaPanel({
 }) {
   return (
     <section className="rounded-[1.5rem] border border-[#0D1B2A]/10 bg-white p-4">
-      <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#64748B]">
+      <div className="text-sm font-bold uppercase tracking-[0.16em] text-[#64748B]">
         Formula details
       </div>
-      <h4 className="mt-1 text-sm font-semibold text-[#0D1B2A]">How the core figures are derived</h4>
-      <div className="mt-3 space-y-2 text-xs leading-5 text-[#0D1B2A]/66">
+      <h4 className="mt-1 text-sm font-semibold text-[#0D1B2A]">
+        How the core figures are derived
+      </h4>
+      <div className="mt-3 space-y-2 text-sm leading-5 text-[#0D1B2A]/66">
         <p>{buildCostModel.equation}</p>
         <p>
           Maximum offer subtracts build, professional, planning, holding, acquisition, contingency
@@ -2268,7 +2525,10 @@ function FormulaPanel({
       </div>
       <div className="mt-3 grid gap-2">
         <ResultTile label="Land price / erf m2" value={formatRand(pricePerM2.landPricePerErfM2)} />
-        <ResultTile label="Build cost / build m2" value={formatRand(pricePerM2.buildCostPerBuildM2)} />
+        <ResultTile
+          label="Build cost / build m2"
+          value={formatRand(pricePerM2.buildCostPerBuildM2)}
+        />
         <ResultTile
           label="Completed value / m2"
           value={formatRand(pricePerM2.completedValuePerM2)}
@@ -2296,20 +2556,18 @@ function FieldGroup({
   return (
     <section className="rounded-2xl border border-[#D9E6F2] bg-[#F7FBFF] p-3">
       <h5 className="text-sm font-semibold text-[#0D1B2A]">{group.title}</h5>
-      <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/58">{group.helper}</p>
+      <p className="mt-1 text-sm leading-5 text-[#0D1B2A]/58">{group.helper}</p>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {group.fields.map(([label, key]) => (
           <label key={key} className="block">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
-              {label}
-            </span>
+            <span className="text-sm font-semibold text-slate-700">{label}</span>
             <input
               inputMode="decimal"
               value={values[key] ?? ""}
               onChange={(event) => setValue(key, event.target.value)}
               onBlur={onBlur}
-              placeholder="0"
-              className="mt-1 w-full rounded-lg border border-[#D9E6F2] bg-white px-3 py-2 text-sm text-[#0D1B2A] outline-none focus:border-[#FF6A00]/60"
+              placeholder="Enter amount"
+              className="mt-1 min-h-12 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-950 outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/30"
             />
           </label>
         ))}
@@ -2321,10 +2579,8 @@ function FieldGroup({
 function ResultTile({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl border border-[#D9E6F2] bg-white p-3">
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
-        {label}
-      </div>
-      <div className="mt-1 text-sm font-semibold tabular-nums text-[#0D1B2A]">{value}</div>
+      <div className="text-sm font-medium text-slate-600">{label}</div>
+      <div className="mt-1 text-lg font-semibold tabular-nums text-[#0D1B2A]">{value}</div>
     </div>
   );
 }

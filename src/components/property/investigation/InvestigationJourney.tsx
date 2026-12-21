@@ -125,7 +125,11 @@ function BuyerJourneySteps({
         steps={steps}
         onSelectStep={onSelectStep}
         onSkipStep={
-          activeStep.id === "zoning" || activeStep.id === "property-checks" ? undefined : onSkipStep
+          activeStep.id === "zoning" ||
+          activeStep.id === "title" ||
+          activeStep.id === "property-checks"
+            ? undefined
+            : onSkipStep
         }
         onOpenExpertWorkspace={onOpenExpertWorkspace}
       >
@@ -161,6 +165,11 @@ function BuyerJourneySteps({
             parcel={parcel}
             onContinue={() => onSelectStep("zoning")}
             onOpenPaidReports={() => onOpenExpertWorkspace("reports")}
+            onSkip={
+              activeStep.definition.canSkip && !activeStep.complete
+                ? () => onSkipStep("title")
+                : undefined
+            }
           />
         ) : activeStep.id === "zoning" ? (
           <div className="space-y-4">

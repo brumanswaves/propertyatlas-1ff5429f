@@ -5,6 +5,7 @@
  * anything: values are taken verbatim from the saved scenario so the report and
  * Strategy Lab can never disagree. Every row declares what type of figure it is.
  */
+import { homeFields, isHomeStrategy, scenarioValues } from "@/lib/research/homeBudget";
 import type { ErfStrategyScenario } from "@/lib/workbench/erfWorkspaceState";
 
 export type StrategyFigureKind =
@@ -106,7 +107,14 @@ export function buildStrategySectionModel(input: {
 
   const maximumJustifiedPrice = outputs.find((item) => MAX_PRICE_PATTERN.test(item.label)) ?? null;
 
-  const inputs = Object.entries(chosen.inputs ?? {});
+  // A draft can contain values from more than one strategy. Show only the chosen inputs.
+  const home = isHomeStrategy(chosen.strategy)
+    ? homeFields(
+        chosen.strategy,
+        Number(chosen.inputs.depositPercent?.replace(",", ".")) === 100,
+      ).flatMap((group) => group.fields)
+    : null;
+  const inputs = Object.entries(scenarioValues(chosen.strategy, chosen.inputs ?? {}));
   const acquisitionEntry = ACQUISITION_KEYS.map((key) =>
     inputs.find(([entryKey]) => entryKey === key),
   ).find((entry) => entry && entry[1]?.trim());
@@ -115,7 +123,10 @@ export function buildStrategySectionModel(input: {
     ? {
         id: `acquisition-${acquisitionEntry[0]}`,
         label: humanizeKey(acquisitionEntry[0]),
-        value: formatInputValue(acquisitionEntry[0], acquisitionEntry[1]),
+        value: formatInputValue(
+          acquisitionEntry[0],
+          home ? acquisitionEntry[1].replace(",", ".") : acquisitionEntry[1],
+        ),
         kind: "user_assumption",
       }
     : null;
@@ -124,8 +135,8 @@ export function buildStrategySectionModel(input: {
     .filter(([key, value]) => value?.trim() && key !== acquisitionEntry?.[0])
     .map(([key, value]) => ({
       id: `assumption-${key}`,
-      label: humanizeKey(key),
-      value: formatInputValue(key, value),
+      label: home?.find(([, id]) => id === key)?.[0] ?? humanizeKey(key),
+      value: home ? value : formatInputValue(key, value),
       kind: "user_assumption" as const,
     }));
 
