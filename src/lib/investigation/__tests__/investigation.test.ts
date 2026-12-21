@@ -473,9 +473,7 @@ describe("investigation model", () => {
         planning: verifiedPlanningAssessment(),
       }),
     );
-    const definition = GUIDED_TASK_DEFINITIONS.find(
-      (task) => task.id === "add-comparable-listing",
-    );
+    const definition = GUIDED_TASK_DEFINITIONS.find((task) => task.id === "add-comparable-listing");
 
     expect(action?.id).toBe("investigation-add-comparable-listing");
     expect(action?.extraSources).toEqual(definition?.extraSources);
@@ -556,7 +554,9 @@ describe("investigation surface guardrails", () => {
   it("renders deterministic messages instead of a blank chatbot", () => {
     const home = read("src/components/property/investigation/InvestigationHome.tsx");
     expect(home).toContain("buildGuidedInvestigationJourney");
-    expect(home).toContain("buildPropertyInvestigation");
+    expect(home).toContain("deriveInvestigationFacts(investigationInput)");
+    expect(home).toContain("buildMasterInvestigationPlan(investigationInput)");
+    expect(home).not.toContain("Current legacy investigation status");
     expect(home).not.toContain("assistantMessages");
   });
 });

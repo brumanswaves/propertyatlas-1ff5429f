@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { HumanReviewTakeoverCard } from "@/components/humanReview/HumanReviewTakeoverCard";
+import * as buyerJourney from "@/lib/buyerJourney";
 import { describe, expect, it, vi } from "vitest";
 import type { NormalizedOfficialParcel } from "@/lib/parcels/officialParcelId";
 import { buildParcelPlanningAssessment } from "@/lib/planning/parcelPlanningAssessment";
@@ -75,11 +76,67 @@ function props(overrides: Partial<PropertyFirstReadProps> = {}): PropertyFirstRe
 }
 
 describe("PropertyFirstRead", () => {
-  it("offers Done-for-You inside the property hero before evidence without starting self-service", () => {
+  it("puts the buyer question before optional inputs and limits the size check to reliable areas", () => {
+    const html = (input: PropertyFirstReadProps) =>
+      renderToStaticMarkup(<PropertyFirstRead {...input} />);
+    const normal = html(props());
+    expect(normal).toContain("Am I buying the right land?");
+    expect(normal).toContain("Listed land area (m²)");
+    expect(normal.indexOf("What are you planning to do?")).toBeLessThan(
+      normal.indexOf("Listed land area"),
+    );
+    expect(normal).not.toContain("Asking price (R)");
+    for (const input of [
+      props({ savedSizeWarning: "Saved area has changed." }),
+      props({ parcel: parcel({ rawProperties: { Shape__Area: 720 } }) }),
+      props({ parcel: parcel({ rawProperties: {} }) }),
+      props({
+        parcel: parcel({ rawProperties: { GEOM_AREA: 750, propertyatlas_test_geometry: true } }),
+      }),
+    ]) {
+      expect(html(input)).not.toContain("Listed land area");
+      expect(html(input)).toContain("Confirm the plot area");
+    }
+  });
+
+  it("shows the free investigation and no order link while orders are closed", () => {
     const input = props();
-    const markup = renderToStaticMarkup(<PropertyFirstRead {...input} takeoverSlot={
-      <HumanReviewTakeoverCard parcelId={input.parcel.id} propertyReference={input.displayTitle} compact />
-    } />);
+    const markup = renderToStaticMarkup(
+      <PropertyFirstRead
+        {...input}
+        takeoverSlot={
+          <HumanReviewTakeoverCard
+            parcelId={input.parcel.id}
+            propertyReference={input.displayTitle}
+            compact
+          />
+        }
+      />,
+    );
+    expect(buyerJourney.ordersOpen()).toBe(false);
+    expect(markup).toContain("Paid orders are closed.");
+    expect(markup).toContain('href="/pricing"');
+    expect(markup).not.toContain("Investigate it for me · R999");
+    expect(markup).toContain("Investigate this property yourself with Guided Investigation.");
+    expect(input.onInvestigate).not.toHaveBeenCalled();
+  });
+
+  it("offers Done-for-You inside the property hero before evidence without starting self-service", (context) => {
+    const simulated = vi.spyOn(buyerJourney, "ordersOpen").mockReturnValue(true);
+    context.onTestFinished(() => simulated.mockRestore());
+    const input = props();
+    const markup = renderToStaticMarkup(
+      <PropertyFirstRead
+        {...input}
+        takeoverSlot={
+          <HumanReviewTakeoverCard
+            parcelId={input.parcel.id}
+            propertyReference={input.displayTitle}
+            compact
+          />
+        }
+      />,
+    );
     const offerIndex = markup.indexOf("data-done-for-you-top");
     expect(offerIndex).toBeGreaterThan(markup.indexOf("</h1>"));
     expect(offerIndex).toBeLessThan(markup.indexOf("property-facts-heading"));

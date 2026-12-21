@@ -167,7 +167,8 @@ describe("Investigation screen hierarchy", () => {
       "Open full research workspace",
     );
     expect(home).not.toContain("<details open");
-    expect(home).toContain("The guided journey above");
+    expect(home).toContain("return to the same guided step");
+    expect(home).not.toContain("Current legacy investigation status");
     expect(home).toContain("buildMasterInvestigationPlan");
     expect(home).toContain("onOpenExpertWorkspace");
   });
@@ -177,7 +178,10 @@ describe("Investigation screen hierarchy", () => {
     const reportComposer = read("src/components/property/ErfResearchDossier.tsx");
     expect(home).toContain("InvestigationJourney");
     expect(home).toContain("buildGuidedInvestigationJourney");
-    expect(home).toContain("selectGuidedInvestigationStep");
+    expect(home).toContain("guidedSteps.find((step) => step.current)");
+    expect(read("src/lib/investigation/guidedJourney.ts")).toContain(
+      "selectGuidedInvestigationStep(facts, snapshot)",
+    );
     expect(home).not.toContain("AskEasyErfPanel");
     expect(reportOpening).toContain("askSlot?: ReactNode");
     expect(reportOpening).toMatch(/id="report-ask"[\s\S]*askSlot/);

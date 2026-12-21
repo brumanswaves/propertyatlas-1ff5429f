@@ -149,16 +149,88 @@ describe("guided vault evidence steps", () => {
     }).url;
 
     expect(html).toContain("Find and attach the official SG / cadastral document");
-    expect(html).toContain("Start with the prepared official SG document search for this erf.");
+    expect(html).toContain("We filled in the search.");
+    expect(html).toContain("Erf 1021 · Portion 0");
+    expect(html).toContain("LPI C03400140000102100000");
+    expect(html).toContain("Copy plot ID");
+    expect(html).toContain("Uploading alone does not verify a match or send the file to AI.");
     expect(html).toContain("Open official SG diagram search");
     expect(html).toContain(`href="${directUrl.replaceAll("&", "&amp;")}"`);
     expect(html).toContain("Upload SG diagram / General Plan");
-    expect(html).toContain("Official search broken? Open CSG Property Viewer");
-    expect(html).toContain("If the government document search errors or does not load");
-    expect(html).toContain("Both government options unavailable? Try 1map for SG diagrams.");
+    expect(html).toContain("Open CSG Property Viewer");
+    expect(html).toContain("No diagram or too many results?");
+    expect(html).toContain("Try 1map for SG diagrams.");
     expect(html).toContain("Third-party service. SG diagram access may require a paid 1map plan.");
     expect(html).toContain('href="https://www.1map.co.za/login"');
     expect(html).not.toContain("legacy CSG document archive");
+  });
+
+  it("fills missing components from a complete LPI or parcel key without losing the portion", () => {
+    for (const input of [
+      { lpi: "c03400140000102100007" },
+      { parcelId: "csg:lpi:c03400140000102100007" },
+      { parcelKey: "E108C034001400001021000070" },
+      { regDivision: "C0340014", erfNumber: 1021, portion: 7 },
+    ]) {
+      const result = buildSgDocumentUrl(input);
+      expect(result.shown).toBe(true);
+      expect(result.url).toContain("Erf=00001021&Portion=00007&");
+      expect(result.reference).toEqual({
+        division: "C0340014",
+        erf: "1021",
+        portion: "7",
+        lpi: "C03400140000102100007",
+      });
+    }
+  });
+
+  it.each([
+    { lpi: "C03400140000102100007", portion: 0 },
+    { lpi: "C03400140000102100007", parcelId: "csg:lpi:c03400140000102100000" },
+    { lpi: "C03400140000102100007", erfNumber: 1022 },
+    { lpi: "C03400140000102100007", parcelKey: "E108C034001400001021000000" },
+    { lpi: "C03400140000102100007", regDivision: "C0340013" },
+    { lpi: "C03400140000102100007", portion: "0/7" },
+    { lpi: "C03400140000102100007", erfNumber: "102-1" },
+    { lpi: "C034001400001021", erfNumber: 1021, portion: 0 },
+    { regDivision: "C0340014", erfNumber: 1021 },
+    { regDivision: "C0340014", erfNumber: -1021, portion: 0 },
+    { minorRegion: "unrelatedC0340014text", erfNumber: 1021, portion: 0 },
+    { lpi: "T03400140000102100007" },
+  ])("does not guess a search or office for %o", (input) => {
+    expect(buildSgDocumentUrl(input)).toMatchObject({ shown: false, url: "" });
+  });
+
+  it("offers to reuse a matched diagram only for this plot", () => {
+    const html = () =>
+      renderToStaticMarkup(
+        <GuidedSgDiagramStep parcel={parcel()} userId="user-1" onContinue={vi.fn()} />,
+      );
+    const ready = asset({
+      metadata: {
+        extractionStatus: "ready",
+        identityMatchStatus: "matched",
+        aiProcessingAllowed: false,
+      },
+    });
+    vaultFixture.assets = [ready];
+    expect(html()).toContain("View saved diagram");
+    expect(html()).toContain("AI processing is not permitted");
+    vaultFixture.assets = [ready, { ...ready, id: "second-matched-diagram" }];
+    expect(html()).not.toContain("View saved diagram");
+    for (const other of [
+      { ...ready, parcel_id: "unrelated" },
+      {
+        ...ready,
+        metadata: { extractionStatus: "ready", identityMatchStatus: "parent_lineage_match" },
+      },
+      { ...ready, metadata: { extractionStatus: "ready", identityMatchStatus: "mismatch" } },
+      asset({}),
+    ]) {
+      vaultFixture.assets = [other];
+      expect(html()).not.toContain("View saved diagram");
+    }
+    expect(extractionFixture.extract).not.toHaveBeenCalled();
   });
 
   it("keeps the padded direct official SG URL stable", () => {
@@ -188,7 +260,9 @@ describe("guided vault evidence steps", () => {
 
     expect(html).toContain("Open CSG Property Viewer");
     expect(html).toContain("Upload SG diagram / General Plan");
-    expect(html).toContain("A prepared official SG document search could not be built");
+    expect(html).toContain(
+      "Check the registration division, erf number and portion in the viewer.",
+    );
     expect(html).not.toContain("Open official SG diagram search");
   });
 
@@ -233,14 +307,16 @@ describe("guided vault evidence steps", () => {
     expect(html).toContain("Obtain and review the included property report");
     expect(html).toContain("Included evidence, no second customer charge");
     expect(html).toContain("provider license permits");
-    expect(html).not.toContain("Buy from Lightstone");
+    expect(html).not.toContain("Open Lightstone search");
     expect(html).not.toContain("Buy from WinDeed");
     expect(html).toContain("Upload paid report PDF");
     vaultFixture.investigationOrderId = undefined;
     const customer = renderToStaticMarkup(
       <GuidedTitleStep parcel={parcel()} onContinue={vi.fn()} onOpenPaidReports={vi.fn()} />,
     );
-    expect(customer).toContain("Buy from Lightstone");
+    expect(customer).toContain("Open Lightstone search");
+    expect(customer).toContain("Erf 1021 · Portion 0 · Sea Vista, St Francis Bay");
+    expect(customer).toContain('href="https://www.lightstoneproperty.co.za/content/avm_search.aspx?pr=1"');
     expect(customer).toContain("Upload paid report PDF");
   });
 
@@ -394,29 +470,32 @@ describe("guided vault evidence steps", () => {
     stop();
   });
 
-  it.each(["SERVER_UNAVAILABLE", "WORKER_LIMIT", null])("retains a known processing TIFF and retries retrieval quietly after %s", async (code) => {
-    vi.useFakeTimers();
-    extractionFixture.extract.mockResolvedValue({
-      success: false,
-      code,
-      requestOutcome: "unknown",
-      error: "Document reading is temporarily unavailable.",
-      extractionStatus: "processing",
-    });
-    const stop = startSgDiagramPolling({
-      assetId: "processing-sg",
-      parcelId: "parcel:test-fixture",
-      refreshVault: vaultFixture.refresh,
-    });
+  it.each(["SERVER_UNAVAILABLE", "WORKER_LIMIT", null])(
+    "retains a known processing TIFF and retries retrieval quietly after %s",
+    async (code) => {
+      vi.useFakeTimers();
+      extractionFixture.extract.mockResolvedValue({
+        success: false,
+        code,
+        requestOutcome: "unknown",
+        error: "Document reading is temporarily unavailable.",
+        extractionStatus: "processing",
+      });
+      const stop = startSgDiagramPolling({
+        assetId: "processing-sg",
+        parcelId: "parcel:test-fixture",
+        refreshVault: vaultFixture.refresh,
+      });
 
-    await vi.advanceTimersByTimeAsync(8_000);
-    expect(extractionFixture.extract).toHaveBeenCalledTimes(1);
-    expect(toastFixture.error).not.toHaveBeenCalled();
-    expect(toastFixture.message).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(extractionFixture.extract).toHaveBeenCalledTimes(2);
-    stop();
-  });
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(extractionFixture.extract).toHaveBeenCalledTimes(1);
+      expect(toastFixture.error).not.toHaveBeenCalled();
+      expect(toastFixture.message).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(extractionFixture.extract).toHaveBeenCalledTimes(2);
+      stop();
+    },
+  );
 
   it("does not poll again after a definitive recorded server failure", async () => {
     vi.useFakeTimers();

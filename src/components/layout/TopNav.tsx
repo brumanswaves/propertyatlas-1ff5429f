@@ -63,7 +63,7 @@ export function TopNav({
   const mapHeader = Boolean(center || mobileCenter || subtitle);
 
   const navLinkBase =
-    "relative rounded-lg px-3 py-1.5 text-[12px] font-semibold text-primary-foreground/70 transition hover:text-primary-foreground";
+    "relative rounded-lg px-2.5 py-2 text-[13px] font-semibold text-primary-foreground/85 transition hover:text-primary-foreground";
   const navLinkActive =
     "text-primary-foreground after:absolute after:inset-x-2 after:-bottom-1 after:h-[2px] after:rounded-full after:bg-accent";
 
@@ -167,7 +167,7 @@ export function TopNav({
 
         <button
           onClick={() => setOpen((current) => !current)}
-          className="grid h-10 w-10 place-items-center rounded-full bg-primary-foreground/[0.06] text-primary-foreground ring-1 ring-primary-foreground/15 backdrop-blur xl:hidden"
+          className="grid h-11 w-11 place-items-center rounded-full bg-primary-foreground/[0.06] text-primary-foreground ring-1 ring-primary-foreground/15 backdrop-blur xl:hidden"
           aria-label={open ? "Close menu" : "Open menu"}
           aria-expanded={open}
         >
@@ -209,7 +209,7 @@ export function TopNav({
                     to={link.to}
                     onClick={() => setOpen(false)}
                     activeOptions={{ exact: link.to === "/" }}
-                    className="block rounded-lg px-3 py-2 text-sm font-medium text-foreground/85 hover:bg-muted"
+                    className="flex min-h-12 items-center rounded-xl px-3 py-3 text-base font-medium text-foreground hover:bg-muted"
                     activeProps={{ className: "bg-muted text-foreground" }}
                   >
                     {link.label}
@@ -222,7 +222,7 @@ export function TopNav({
                     <Link
                       to={link.to}
                       onClick={() => setOpen(false)}
-                      className="block rounded-lg px-3 py-2 text-sm font-medium text-foreground/85 hover:bg-muted"
+                      className="flex min-h-12 items-center rounded-xl px-3 py-3 text-base font-medium text-foreground hover:bg-muted"
                       activeProps={{ className: "bg-muted text-foreground" }}
                     >
                       {link.label}
@@ -240,7 +240,7 @@ export function TopNav({
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-9 rounded-lg text-xs"
+                    className="min-h-11 rounded-xl text-sm"
                     onClick={handleSignOut}
                     disabled={signingOut}
                   >
@@ -255,7 +255,7 @@ export function TopNav({
                       onSignIn?.(event);
                       setOpen(false);
                     }}
-                    className="rounded-lg border border-border px-3 py-2 text-center text-xs font-medium"
+                    className="rounded-lg border border-border px-3 py-3 text-center text-sm font-medium"
                   >
                     Sign in
                   </a>
@@ -265,7 +265,7 @@ export function TopNav({
                       onSignIn?.(event);
                       setOpen(false);
                     }}
-                    className="rounded-lg bg-accent px-3 py-2 text-center text-xs font-semibold text-accent-foreground"
+                    className="rounded-lg bg-accent px-3 py-3 text-center text-sm font-semibold text-accent-foreground"
                   >
                     Start free
                   </a>

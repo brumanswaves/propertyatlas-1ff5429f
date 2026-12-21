@@ -12,7 +12,10 @@ import {
 import type { InvestigationFacts } from "@/lib/investigation/guidedTaskRegistry";
 import type { NormalizedOfficialParcel } from "@/lib/parcels/officialParcelId";
 import { createEmptyErfWorkspaceState } from "@/lib/workbench/erfWorkspaceState";
-import { calculateBuildEnvelope, createEmptyBuildEnvelopeInputs } from "@/lib/sitePotential/buildEnvelope";
+import {
+  calculateBuildEnvelope,
+  createEmptyBuildEnvelopeInputs,
+} from "@/lib/sitePotential/buildEnvelope";
 
 const noop = vi.fn();
 
@@ -170,12 +173,19 @@ describe("guided investigation components", () => {
 
   it("renders the canonical journey count through the navigator", () => {
     const workspace = createEmptyErfWorkspaceState();
-    const steps = buildGuidedInvestigationJourney(facts(), workspace);
+    const steps = buildGuidedInvestigationJourney(
+      { ...facts(), identityConfirmed: false, identityChecked: false },
+      workspace,
+    );
     const html = renderToStaticMarkup(
       <InvestigationStepNavigator steps={steps} onSelectStep={noop} />,
     );
 
     expect(html).toContain("View all steps");
+    expect(html).toContain("<summary");
+    expect(html).not.toContain("<details open");
+    expect(html).toContain("Locked");
+    expect(html).toContain("disabled");
     expect(html).toContain(`${GUIDED_INVESTIGATION_STEPS.length}-step path`);
     for (const step of GUIDED_INVESTIGATION_STEPS) {
       expect(html).toContain(step.shortLabel);
@@ -199,6 +209,7 @@ describe("guided investigation components", () => {
         </InvestigationStepShell>,
       );
 
+      expect(html).toContain("What to do now");
       expect(html).toContain(`${step.label.replace("&", "&amp;")} guided action`);
       expect(html).not.toContain("This guided action is coming in a later build phase.");
       expect(html).not.toContain("Open full research workspace");
@@ -339,7 +350,9 @@ describe("guided investigation components", () => {
         onContinue={noop}
       />,
     );
-    expect(html).toContain("Now turn the property evidence into a decision");
+    expect(html).toContain("What would this property cost you?");
+    expect(html).toContain("Tap the strategy closest to your plan");
+    expect(html).toContain("Scroll down, check the figures");
     expect(html).toContain("Development to sell");
     expect(html).toContain("Projected profit");
     expect(html).toContain("Continue to Site Potential");

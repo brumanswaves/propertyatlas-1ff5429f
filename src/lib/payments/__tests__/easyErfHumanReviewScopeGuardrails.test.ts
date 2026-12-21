@@ -31,7 +31,7 @@ function source(path: string) {
   return readFileSync(resolve(process.cwd(), path), "utf8").replace(/\r\n/g, "\n");
 }
 
-const pricing = source("src/routes/pricing.tsx");
+const pricing = source("src/routes/pricing.tsx").replace(/\s+/g, " ");
 const checkout = source("supabase/functions/easy-erf-r999-checkout/index.ts");
 const webhook = source("supabase/functions/easy-erf-stripe-webhook/index.ts");
 const founderContent = source("supabase/functions/easy-erf-founder-review-content/index.ts");

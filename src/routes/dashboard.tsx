@@ -285,8 +285,7 @@ function AccountDashboard({ userId }: { userId: string }) {
         <section className="mt-5 md:mt-10">
           <SectionTitle icon={<Bookmark className="h-3.5 w-3.5" />}>Your properties</SectionTitle>
           <p className="mt-2 max-w-2xl text-xs leading-relaxed text-muted-foreground">
-            Open a plot to continue your investigation, or choose two saved plots to compare. Drafts
-            on this device may be newer.
+            Check the save status before switching devices. Drafts on this device may be newer.
           </p>
 
           {currentResponse && !currentResponse.failed && !currentResponse.complete && (

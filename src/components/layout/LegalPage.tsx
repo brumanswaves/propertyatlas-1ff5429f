@@ -14,7 +14,7 @@ export function LegalPage({
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <TopNav />
-      <main className="flex-1 px-6 pb-16 pt-28">
+      <main className="ee-workspace flex-1 px-6 pb-16 pt-28">
         <article className="mx-auto max-w-3xl">
           <header className="mb-8 border-b border-border pb-6">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
@@ -23,11 +23,14 @@ export function LegalPage({
             <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
               {title}
             </h1>
-            {intro && (
-              <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{intro}</p>
-            )}
+            {intro && <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{intro}</p>}
             <p className="mt-3 text-[11px] text-muted-foreground">
-              Last updated: {new Date().toLocaleDateString("en-ZA", { year: "numeric", month: "long", day: "numeric" })}
+              Last updated:{" "}
+              {new Date().toLocaleDateString("en-ZA", {
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+              })}
             </p>
           </header>
           <div className="prose-legal space-y-6 text-[14px] leading-relaxed text-foreground/90">

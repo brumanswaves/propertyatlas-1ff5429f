@@ -308,7 +308,13 @@ describe("public source registry", () => {
 
   it("generates generic official parcel source actions without fabricating data", () => {
     const sources = buildPublicResearchSources(baseParcel);
-    const sgDocuments = sources.find((source) => source.id === "sg-document-list");
+    // This legacy fixture says Erf 748, but its LPI encodes Erf 74, portion 80000.
+    expect(sources.find((source) => source.id === "sg-document-list")?.sourceQuality).not.toBe(
+      "direct_parcel_link",
+    );
+    const sgDocuments = buildPublicResearchSources(erf962Parcel).find(
+      (source) => source.id === "sg-document-list",
+    );
     const deedsGuidance = sources.find((source) => source.id === "govza-deeds-guidance");
 
     expect(sgDocuments?.sourceQuality).toBe("direct_parcel_link");

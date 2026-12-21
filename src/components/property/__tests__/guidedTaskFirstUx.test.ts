@@ -18,7 +18,9 @@ describe("guided task first workbench UX", () => {
     expect(panel.indexOf("<InvestigationHome")).toBeGreaterThan(offerIndex);
     expect(panel).toContain("takeoverSlot={takeoverOffer}");
     expect(firstRead.indexOf("{props.takeoverSlot &&")).toBeGreaterThan(firstRead.indexOf("<h1"));
-    expect(firstRead.indexOf("{props.takeoverSlot &&")).toBeLessThan(firstRead.indexOf("{model.addressLine &&"));
+    expect(firstRead.indexOf("{props.takeoverSlot &&")).toBeLessThan(
+      firstRead.indexOf("{model.addressLine &&"),
+    );
     expect(firstRead).toContain("Investigate this property yourself with Guided Investigation.");
     expect(panel.match(/<HumanReviewTakeoverCard/g)).toHaveLength(1);
     const offer = panel.match(/<HumanReviewTakeoverCard\b[^>]*\/>/)?.[0];
@@ -42,7 +44,8 @@ describe("guided task first workbench UX", () => {
     expect(panel).toContain('data-mobile-workbench-header="compact"');
     expect(panel).toContain("flex h-[100dvh] flex-col");
     expect(panel).toContain("relative min-h-0 flex-1 overflow-y-auto");
-    expect(panel).toContain('<span className="sm:hidden">Save</span>');
+    expect(panel).toContain('aria-label="Save draft on this device"');
+    expect(panel).toMatch(/<CheckCircle(2)?[^>]*\/>\s*Save draft/);
     expect(panel).toContain('<span className="sm:hidden">Map</span>');
     expect(panel).toContain('<span className="md:hidden">Official</span>');
     expect(panel).not.toContain("h-[calc(100dvh-5.25rem)]");

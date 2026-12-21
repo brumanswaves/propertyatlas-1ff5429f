@@ -68,7 +68,7 @@ describe("Report buildable-area visual", () => {
       "utf8",
     );
 
-    expect(vacancy).toContain("Select every property boundary that faces a street");
+    expect(vacancy).toContain("Select every side that faces a street. Tap again to remove it.");
     expect(vacancy).toContain("toggleStreetFrontage");
     expect(vacancy).toContain("confirmedStreetEdgeIndexes");
     expect(vacancy).not.toContain("Change primary");

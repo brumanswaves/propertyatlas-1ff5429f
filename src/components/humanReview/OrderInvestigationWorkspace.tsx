@@ -99,8 +99,12 @@ function ScopedOrderWorkspace({
   currentScope.current = scope;
   const mutation = useRef(false);
   const [documentUrl, setDocumentUrl] = useState<string | null>(null);
-  const [processingPermitted, setProcessingPermitted] = useState(false);
-  const [redistributionPermitted, setRedistributionPermitted] = useState(false);
+  const grant = useRef({ process: false, share: false });
+  const [permissions, showPermissions] = useState(grant.current);
+  const setUploadPermissions = useCallback((process = false, share = false) => {
+    grant.current = { process, share };
+    showPermissions(grant.current);
+  }, []);
   const [selectedStep, setSelectedStep] = useState<GuidedInvestigationStepId | null>(null);
   useEffect(
     () => () => {
@@ -112,6 +116,7 @@ function ScopedOrderWorkspace({
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    setUploadPermissions();
     setScope(null);
     setVersion(null);
     setDocumentUrl(null);
@@ -142,7 +147,7 @@ function ScopedOrderWorkspace({
         failure instanceof Error ? failure.message : "The investigation could not be loaded.",
       );
     }
-  }, [orderId]);
+  }, [orderId, setUploadPermissions]);
   useEffect(() => {
     mounted.current = true;
     void reload();
@@ -162,12 +167,15 @@ function ScopedOrderWorkspace({
     [assembly],
   );
   const activeStep = selectedStep ?? journey.find((step) => step.current)?.id ?? "confirm-property";
+  useEffect(() => {
+    setUploadPermissions();
+  }, [activeStep, setUploadPermissions]);
+  const activeCheck = journey.find((step) => step.id === activeStep);
   const canGenerateAiReview =
     !version ||
     version.provider_model !== HUMAN_ONLY_REVIEW_MODEL ||
-    version.currentEvidenceRevision !== scope?.revision;
-  const needsHumanApproval =
-    !version?.approved_at || version.currentEvidenceRevision !== scope?.revision;
+    version.evidence_revision !== scope?.revision;
+  const needsHumanApproval = !version?.approved_at || version.evidence_revision !== scope?.revision;
   function nextStep() {
     const index = journey.findIndex((step) => step.id === activeStep);
     setSelectedStep(journey[index + 1]?.id ?? "report");
@@ -250,6 +258,9 @@ function ScopedOrderWorkspace({
         files: {
           upload: async (input) =>
             mutate(async (current, signal) => {
+              // These grants apply to this upload only. Consume them before awaiting the service.
+              const permission = grant.current;
+              setUploadPermissions();
               const result = await uploadInvestigationAsset(
                 {
                   orderId,
@@ -259,8 +270,8 @@ function ScopedOrderWorkspace({
                   sourceLabel: input.sourceLabel,
                   file: input.file,
                   fileName: input.fileName,
-                  aiProcessingAllowed: processingPermitted,
-                  redistributionAllowed: redistributionPermitted,
+                  aiProcessingAllowed: permission.process,
+                  redistributionAllowed: permission.share,
                 },
                 signal,
               );
@@ -358,7 +369,7 @@ function ScopedOrderWorkspace({
   return (
     <section
       aria-label="Customer investigation workspace"
-      className="mt-5 space-y-5 border-t border-border pt-5"
+      className="ee-workspace mt-5 min-w-0 space-y-5 border-t border-border pt-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Customer property investigation</h2>
@@ -378,7 +389,7 @@ function ScopedOrderWorkspace({
       )}
       {scope && assembly && assessment && shared && (
         <SharedInvestigationContext.Provider value={shared}>
-          <p className="text-xs text-muted-foreground">
+          <p className="break-all text-sm text-slate-700">
             Customer-owned file · {scope.parcelId} · Evidence revision {scope.revision}
           </p>
           {isAdmin && (
@@ -388,40 +399,70 @@ function ScopedOrderWorkspace({
               customerId={scope.customerId}
             />
           )}
-          <nav aria-label="Customer investigation steps" className="flex flex-wrap gap-2">
+          <div className="rounded-2xl bg-[#102638] p-4 text-white sm:p-5">
+            <p className="text-sm font-semibold text-teal-200">
+              Step {activeCheck?.index} of {journey.length} ·{" "}
+              {journey.filter((step) => step.complete).length} recorded
+            </p>
+            <h3 className="mt-1 text-xl font-semibold">{activeCheck?.label}</h3>
+            <p className="mt-2 max-w-3xl text-base leading-6 text-slate-100">
+              {activeStep === "report"
+                ? "Review the evidence gaps below. Check the customer summary before approval. Delivery is a separate action."
+                : activeCheck?.description}
+            </p>
+          </div>
+          <nav
+            aria-label="Customer investigation steps"
+            className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5"
+          >
             {journey.map((step) => (
               <button
                 type="button"
                 key={step.id}
                 disabled={busy}
                 aria-current={activeStep === step.id ? "step" : undefined}
-                className={`${button} ${activeStep === step.id ? "border-primary bg-primary/10" : ""}`}
+                className={`${button} min-w-0 flex-col items-start justify-center gap-1 text-left ${activeStep === step.id ? "border-teal-700 bg-teal-50 text-teal-950" : "bg-white"}`}
                 onClick={() => setSelectedStep(step.id)}
               >
-                {step.index}. {step.label}
-                {step.complete ? " - Recorded" : ""}
+                <span>
+                  {step.index}. {step.label}
+                </span>
+                {step.complete && <span className="text-xs text-teal-800">Recorded</span>}
               </button>
             ))}
           </nav>
           {scope.canWork && (
             <fieldset disabled={busy} className="space-y-4">
-              <fieldset className="space-y-2 border-b border-border pb-4">
+              <fieldset
+                hidden={["confirm-property", "strategy", "site-potential", "report"].includes(
+                  activeStep,
+                )}
+                className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4"
+              >
                 <legend className="mb-2 text-sm font-semibold">
                   Permissions for the next document upload
                 </legend>
+                <p className="text-sm leading-6">
+                  Leave both boxes clear unless this specific document allows each use. They reset
+                  after an upload or step change.
+                </p>
                 <label className="flex items-start gap-2 text-sm">
                   <input
                     type="checkbox"
-                    checked={processingPermitted}
-                    onChange={(event) => setProcessingPermitted(event.target.checked)}
+                    checked={permissions.process}
+                    onChange={(event) =>
+                      setUploadPermissions(event.target.checked, permissions.share)
+                    }
                   />
                   I have permission to process this document with the existing AI document reader.
                 </label>
                 <label className="flex items-start gap-2 text-sm">
                   <input
                     type="checkbox"
-                    checked={redistributionPermitted}
-                    onChange={(event) => setRedistributionPermitted(event.target.checked)}
+                    checked={permissions.share}
+                    onChange={(event) =>
+                      setUploadPermissions(permissions.process, event.target.checked)
+                    }
                   />
                   The document license permits sharing the original with this customer.
                 </label>
@@ -518,19 +559,17 @@ function ScopedOrderWorkspace({
                   parcelRing={assembly.ring}
                   recordedAreaM2={canonicalAreaM2(assembly.parcel.rawProperties)}
                   workspaceState={assembly.workspaceState}
-                  onUpdateSite={(patch) => {
-                    void shared
-                      .save(
-                        toSupabaseJson({
-                          easyErfInvestigation: {
-                            ...assembly.workspaceState,
-                            sitePotential: { ...assembly.workspaceState.sitePotential, ...patch },
-                          },
-                        }),
-                      )
-                      .catch(() => {});
-                  }}
-                  onExploreReport={() => setSelectedStep("report")}
+                  onUpdateSite={(patch) =>
+                    shared.save(
+                      toSupabaseJson({
+                        easyErfInvestigation: {
+                          ...assembly.workspaceState,
+                          sitePotential: { ...assembly.workspaceState.sitePotential, ...patch },
+                        },
+                      }),
+                    )
+                  }
+                  guidedReturn={{ onBack: () => setSelectedStep("strategy"), onContinue: nextStep }}
                   onOpenTab={(tab) =>
                     setSelectedStep(tab === "zoning-build" ? "zoning" : "property-checks")
                   }
@@ -547,9 +586,20 @@ function ScopedOrderWorkspace({
               onSave={(work) => shared.save(toSupabaseJson({ investigationWork: work }))}
             />
           )}
+          <div className="border-t pt-4">
+            <h3 className="text-lg font-semibold">Evidence required for approval</h3>
+            <p className="mt-1 leading-6 text-slate-700">
+              {assessment.eligible
+                ? "Ready for a final review. Confirm the sources, limitations and next checks."
+                : "Check the outstanding items. If a source is unavailable, record what you tried and what is still uncertain."}
+            </p>
+          </div>
           <ul aria-label="Evidence required for approval" className="grid gap-2 sm:grid-cols-2">
             {assessment.items.map((item) => (
-              <li key={item.id} className="border-b border-border py-2 text-sm">
+              <li
+                key={item.id}
+                className={`rounded-xl border-l-4 px-4 py-3 text-sm leading-6 ${item.supported ? "border-teal-600 bg-teal-50 text-teal-950" : "border-amber-500 bg-amber-50 text-amber-950"}`}
+              >
                 <strong>{item.label}</strong>
                 <p>
                   {item.supported
@@ -561,6 +611,33 @@ function ScopedOrderWorkspace({
               </li>
             ))}
           </ul>
+          {/* Keep text in memory while checking another step. Never reuse a draft for a new scope or revision. */}
+          {scope.canApprove && needsHumanApproval && (
+            <div hidden={activeStep !== "report"}>
+              <HumanOnlyReviewEditor
+                key={JSON.stringify([scope.customerId, scope.parcelId, scope.revision])}
+                disabled={busy || activeStep !== "report"}
+                eligible={assessment.eligible}
+                blockers={assessment.blockers}
+                onApprove={(content) =>
+                  operation(async (signal) => {
+                    await requestInvestigationReview(
+                      {
+                        action: "human_approve",
+                        orderId,
+                        customerId: scope.customerId,
+                        parcelId: scope.parcelId,
+                        expectedRevision: scope.revision,
+                        content: toSupabaseJson(content),
+                      },
+                      signal,
+                    );
+                    onApproved();
+                  })
+                }
+              />
+            </div>
+          )}
           {activeStep === "report" && (
             <section className="space-y-5">
               {scope.canWork && canGenerateAiReview && (
@@ -577,22 +654,6 @@ function ScopedOrderWorkspace({
                 >
                   <Sparkles className="h-4 w-4" /> Generate investigation brief
                 </button>
-              )}
-              {scope.canApprove && needsHumanApproval && (
-                <HumanOnlyReviewEditor
-                  disabled={busy}
-                  eligible={assessment.eligible}
-                  blockers={assessment.blockers}
-                  onApprove={(content) =>
-                    operation(async (signal) => {
-                      await requestInvestigationReview(
-                        { action: "human_approve", orderId, content: toSupabaseJson(content) },
-                        signal,
-                      );
-                      onApproved();
-                    })
-                  }
-                />
               )}
               {version && version.provider_model !== HUMAN_ONLY_REVIEW_MODEL && (
                 <BriefEditor
@@ -727,6 +788,10 @@ function InvestigationWorkEditor({
       <summary className="cursor-pointer font-semibold">
         Record checks, unavailable evidence and limitations
       </summary>
+      <p className="mt-2 max-w-3xl text-sm leading-6">
+        Select the section you checked. Save the source and outcome before changing sections. Use
+        the limitation field to tell the reviewer what still needs confirmation.
+      </p>
       <form onSubmit={(event) => void save(event)} className="mt-4 space-y-3">
         <fieldset disabled={disabled} className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm">

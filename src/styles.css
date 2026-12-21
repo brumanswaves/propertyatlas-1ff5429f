@@ -272,3 +272,51 @@
   .report-section [style*="conic-gradient"] { background: #ffffff !important; border: 2px solid #FF6A00 !important; }
   a[href]:after { content: ""; }
 }
+
+/* Shared reading and touch defaults for form pages. Leave maps, chart axes and print layouts alone. */
+@media screen {
+  .ee-workspace {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .ee-workspace :where(h1,h2,h3) {
+    text-wrap: balance;
+    letter-spacing: -0.02em;
+  }
+  .ee-workspace :is(p,label,li):is(.text-xs,.text-\[11px\],.text-\[12px\],.text-\[13px\]) {
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+  .ee-workspace :is(button,a,summary):focus-visible {
+    outline: 3px solid #0e9488;
+    outline-offset: 3px;
+    box-shadow: 0 0 0 3px white;
+  }
+  .ee-workspace :is(button, a.inline-flex, summary):not(.mapboxgl-ctrl-group *):not([aria-label]):not([role="switch"]):not([role="checkbox"]):not([role="radio"]) {
+    min-height: 44px;
+    white-space: normal;
+    max-width: 100%;
+    text-wrap: pretty;
+  }
+  .ee-workspace :where(input,textarea,select,button,summary,h2,h3,[tabindex]) {
+    scroll-margin-block: 8rem 5rem;
+  }
+  .ee-workspace fieldset { min-inline-size: 0; }
+  .ee-workspace [aria-label="Exact order workbench"] :where(input,textarea,select,button,summary,h2,h3,[tabindex]) {
+    scroll-margin-top: 14rem;
+  }
+  .report-page :is(p,li):is(.text-xs,.text-\[11px\],.text-\[12px\]) {
+    font-size: 0.875rem;
+    line-height: 1.55;
+  }
+}
+@media screen and (max-width: 767px) {
+  .ee-workspace :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),select,textarea) {
+    max-width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .ee-workspace :is(input[type="checkbox"],input[type="radio"]) {
+    flex-shrink: 0;
+  }
+}

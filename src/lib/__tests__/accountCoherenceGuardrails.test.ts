@@ -21,7 +21,7 @@ describe("Easy Erf Account coherence guardrails", () => {
     const source = routeSource();
 
     expect(source).toMatch(/does not currently sell a recurring subscription/i);
-    expect(source).toMatch(/does not invent a balance or payment history/i);
+    expect(source.replace(/\s+/g, " ")).toMatch(/does not invent a balance or payment history/i);
     expect(source).not.toMatch(
       />\s*(credit balance|payment history|subscription status|cancel subscription)\s*</i,
     );
@@ -30,10 +30,12 @@ describe("Easy Erf Account coherence guardrails", () => {
   it("keeps editable preferences in auth metadata instead of property evidence", () => {
     const source = routeSource();
 
-    expect(source).toContain("saveAccountPreferences(supabase, user.id");
+    expect(source).toMatch(/saveAccountPreferences\(\s*supabase,\s*user\.id/);
     expect(source).toContain("profile_type: profileType");
     expect(source).toContain("default_market: defaultMarket.trim()");
-    expect(source).toMatch(/do not alter property evidence or planning conclusions/i);
+    expect(source.replace(/\s+/g, " ")).toMatch(
+      /do not alter property evidence or planning conclusions/i,
+    );
   });
 
   it("only surfaces Founder Operations after checking the existing admin role", () => {

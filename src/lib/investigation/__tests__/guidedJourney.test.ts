@@ -48,7 +48,9 @@ it("completes optional Checks without manufacturing property evidence", () => {
   const evidence = facts({ identityConfirmed: true });
   const workspace = createEmptyErfWorkspaceState();
   workspace.investigation.acknowledgedTaskIds = ["property-checks"];
-  const checks = buildGuidedInvestigationJourney(evidence, workspace).find((step) => step.id === "property-checks");
+  const checks = buildGuidedInvestigationJourney(evidence, workspace).find(
+    (step) => step.id === "property-checks",
+  );
   expect(checks?.status).toBe("complete");
   expect(evidence.approvedPlansOnFile).toBe(false);
   expect(evidence.usableTopographySurveyCount).toBe(0);
@@ -205,30 +207,61 @@ describe("guided investigation journey registry", () => {
 
   it("places Market and Strategy before Site Potential", () => {
     const workspace = createEmptyErfWorkspaceState();
-    expect(buildGuidedInvestigationJourney(completedThroughPropertyChecks(), workspace).find((step) => step.current)?.id).toBe("market");
-    expect(buildGuidedInvestigationJourney(completedThroughPropertyChecks({ marketEvidenceCount: 1 }), workspace).find((step) => step.current)?.id).toBe("strategy");
-    expect(buildGuidedInvestigationJourney(completedThroughPropertyChecks({ marketEvidenceCount: 1, scenarioCount: 1 }), workspace).find((step) => step.current)?.id).toBe("site-potential");
+    expect(
+      buildGuidedInvestigationJourney(completedThroughPropertyChecks(), workspace).find(
+        (step) => step.current,
+      )?.id,
+    ).toBe("market");
+    expect(
+      buildGuidedInvestigationJourney(
+        completedThroughPropertyChecks({ marketEvidenceCount: 1 }),
+        workspace,
+      ).find((step) => step.current)?.id,
+    ).toBe("strategy");
+    expect(
+      buildGuidedInvestigationJourney(
+        completedThroughPropertyChecks({ marketEvidenceCount: 1, scenarioCount: 1 }),
+        workspace,
+      ).find((step) => step.current)?.id,
+    ).toBe("site-potential");
   });
 
   it("treats an explicitly skipped Site Potential step as complete for progression", () => {
     const workspace = createEmptyErfWorkspaceState();
     const journey = buildGuidedInvestigationJourney(
-      completedThroughPropertyChecks({ marketEvidenceCount: 1, scenarioCount: 1, siteSkipped: true }),
+      completedThroughPropertyChecks({
+        marketEvidenceCount: 1,
+        scenarioCount: 1,
+        siteSkipped: true,
+      }),
       workspace,
     );
 
-    expect(journey.find((step) => step.id === "site-potential")?.complete).toBe(true);
+    expect(journey.find((step) => step.id === "site-potential")).toMatchObject({
+      complete: true,
+      skipped: true,
+      status: "skipped",
+    });
     expect(journey.find((step) => step.current)?.id).toBe("report");
   });
 
   it("completes Strategy from a saved or chosen scenario and permits an explicit skip", () => {
     const workspace = createEmptyErfWorkspaceState();
     const shared = completedThroughPropertyChecks({ marketEvidenceCount: 1 });
-    expect(buildGuidedInvestigationJourney(shared, workspace).find((step) => step.current)?.id).toBe("strategy");
-    expect(buildGuidedInvestigationJourney({ ...shared, hasChosenScenario: true }, workspace).find((step) => step.current)?.id).toBe("site-potential");
+    expect(
+      buildGuidedInvestigationJourney(shared, workspace).find((step) => step.current)?.id,
+    ).toBe("strategy");
+    expect(
+      buildGuidedInvestigationJourney({ ...shared, hasChosenScenario: true }, workspace).find(
+        (step) => step.current,
+      )?.id,
+    ).toBe("site-potential");
     workspace.investigation.skippedStepIds = ["strategy"];
     const skipped = buildGuidedInvestigationJourney(shared, workspace);
-    expect(skipped.find((step) => step.id === "strategy")).toMatchObject({ status: "skipped", complete: false });
+    expect(skipped.find((step) => step.id === "strategy")).toMatchObject({
+      status: "skipped",
+      complete: false,
+    });
     expect(skipped.find((step) => step.current)?.id).toBe("site-potential");
   });
 

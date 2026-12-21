@@ -6,6 +6,7 @@ import type { NormalizedOfficialParcel } from "@/lib/parcels/officialParcelId";
 import { InvestigationStepShell } from "@/components/property/investigation/InvestigationStepShell";
 import {
   buildGuidedInvestigationJourney,
+  keepStepDuringSave,
   selectGuidedInvestigationStep,
 } from "@/lib/investigation/guidedJourney";
 import type { InvestigationFacts } from "@/lib/investigation/guidedTaskRegistry";
@@ -21,14 +22,24 @@ import { createEmptyErfWorkspaceState } from "@/lib/workbench/erfWorkspaceState"
 const noop = vi.fn();
 const vaultFixture = vi.hoisted(() => ({ assets: [] as ErfAsset[] }));
 vi.mock("@/lib/auth/useAuth", () => ({ useAuth: () => ({ user: { id: "user-1" } }) }));
-vi.mock("@/lib/investigation/sharedInvestigationContext", () => ({ useSharedInvestigationScope: () => null }));
+vi.mock("@/lib/investigation/sharedInvestigationContext", () => ({
+  useSharedInvestigationScope: () => null,
+}));
 vi.mock("@/lib/workbench/useErfFileVault", () => ({
   dispatchErfFileVaultUpdated: vi.fn(),
   useErfFileVault: () => ({ assets: vaultFixture.assets, loading: false, signedIn: true }),
 }));
-const parcel: NormalizedOfficialParcel = { id: "parcel-1", source: "csg", sourceLabel: "CSG",
-  municipality: "Kouga Local Municipality", knownFields: [], missingFields: [] };
-beforeEach(() => { vaultFixture.assets = []; });
+const parcel: NormalizedOfficialParcel = {
+  id: "parcel-1",
+  source: "csg",
+  sourceLabel: "CSG",
+  municipality: "Kouga Local Municipality",
+  knownFields: [],
+  missingFields: [],
+};
+beforeEach(() => {
+  vaultFixture.assets = [];
+});
 
 const zone: ZoneDefinition = {
   code: "RES1",
@@ -131,7 +142,7 @@ describe("guided zoning evidence gate", () => {
     expect(source).toContain("Working zoning confirmed");
     expect(source).toContain("Use this zoning and continue");
     expect(source).toContain("await flushSavedInvestigation");
-    expect(source).not.toContain('onClick={onContinue}');
+    expect(source).not.toContain("onClick={onContinue}");
   });
 
   it("does not promote a municipal registry option into property-specific detection", () => {
@@ -143,27 +154,59 @@ describe("guided zoning evidence gate", () => {
     expect(html).not.toContain("Use this zoning and continue");
   });
 
+  it.each([
+    ["Residential Zone 1", true],
+    ["res1", true],
+    ["Residential Zone 10", false],
+    ["RES1 / Business", false],
+  ] as const)("uses %s as a hint only and leaves a way out", (mappedZone, matches) => {
+    const html = renderToStaticMarkup(
+      <GuidedZoningStep parcel={parcel} mappedZone={mappedZone} onContinue={noop}>
+        <details>Planning details</details>
+      </GuidedZoningStep>,
+    );
+    expect(html.includes("Matches the map")).toBe(matches);
+    expect(html).toContain('aria-checked="false"');
+    expect(html).not.toContain("Use this zoning and continue");
+    expect(html.indexOf("Not sure - continue without confirming")).toBeGreaterThan(
+      html.indexOf("Planning details"),
+    );
+    expect(html).not.toContain("Attached zoning records");
+  });
+
   it("offers only a readable matched subject zoning with its actual source", () => {
     vaultFixture.assets = [asset()];
     const html = renderToStaticMarkup(<GuidedZoningStep parcel={parcel} onContinue={noop} />);
     expect(html).toContain("Suggested zoning for this erf");
     expect(html).toContain("RES1");
     expect(html).toContain("Municipal zoning certificate");
+    expect(html.indexOf("Use this zoning and continue")).toBeGreaterThan(
+      html.indexOf("Attached zoning records"),
+    );
+    expect(html.indexOf("Use this zoning and continue")).toBeGreaterThan(
+      html.indexOf('role="radio"'),
+    );
     expect(html).toContain("Use this zoning and continue");
     expect(html).not.toContain("Municipally verified");
   });
 
-  it.each(["wrong-parcel", "mismatch", "parent", "unreadable"])("does not suggest %s evidence", (reason) => {
-    const candidate = asset();
-    if (reason === "wrong-parcel") candidate.parcel_id = "parcel-2";
-    if (reason === "mismatch") candidate.metadata = { ...candidate.metadata, identityMatchStatus: "mismatch" };
-    if (reason === "parent") candidate.metadata = { ...candidate.metadata, identityMatchStatus: "parent_lineage_match" };
-    if (reason === "unreadable") candidate.metadata = { ...candidate.metadata, extractionStatus: "failed" };
-    vaultFixture.assets = [candidate];
-    const html = renderToStaticMarkup(<GuidedZoningStep parcel={parcel} onContinue={noop} />);
-    expect(html).not.toContain("Suggested zoning for this erf");
-    expect(html).not.toContain("Use this zoning and continue");
-  });
+  it.each(["wrong-parcel", "mismatch", "parent", "unreadable"])(
+    "does not suggest %s evidence",
+    (reason) => {
+      const candidate = asset();
+      if (reason === "wrong-parcel") candidate.parcel_id = "parcel-2";
+      if (reason === "mismatch")
+        candidate.metadata = { ...candidate.metadata, identityMatchStatus: "mismatch" };
+      if (reason === "parent")
+        candidate.metadata = { ...candidate.metadata, identityMatchStatus: "parent_lineage_match" };
+      if (reason === "unreadable")
+        candidate.metadata = { ...candidate.metadata, extractionStatus: "failed" };
+      vaultFixture.assets = [candidate];
+      const html = renderToStaticMarkup(<GuidedZoningStep parcel={parcel} onContinue={noop} />);
+      expect(html).not.toContain("Suggested zoning for this erf");
+      expect(html).not.toContain("Use this zoning and continue");
+    },
+  );
 
   it("matches common zoning wording to the selected registry zone", () => {
     expect(zoningClaimSupportsZone("Residential Zone 1", zone)).toBe(true);
@@ -232,6 +275,19 @@ describe("guided zoning evidence gate", () => {
       status: "complete",
     });
     expect(journey.find((step) => step.current)?.id).toBe("property-checks");
+  });
+
+  it("keeps an automatically reached step mounted while the user's choice is saving", () => {
+    const workspace = createEmptyErfWorkspaceState();
+    const confirmed = facts({ zoningUserConfirmed: true });
+    const pending = keepStepDuringSave(workspace.investigation, "zoning");
+    expect(selectGuidedInvestigationStep(confirmed, pending)).toBe("zoning");
+    expect(selectGuidedInvestigationStep(confirmed, workspace.investigation)).toBe(
+      "property-checks",
+    );
+    const checks = keepStepDuringSave(workspace.investigation, "property-checks");
+    checks.acknowledgedTaskIds = ["property-checks"];
+    expect(selectGuidedInvestigationStep(confirmed, checks)).toBe("property-checks");
   });
 
   it("also advances when the selected zoning is document-backed", () => {

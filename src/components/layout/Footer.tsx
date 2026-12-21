@@ -24,12 +24,11 @@ export function Footer() {
           <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-accent">
             {BRAND.tagline}
           </p>
-          <p className="mt-3 max-w-sm text-xs leading-relaxed text-muted-foreground">
-            A South African property investigation platform that connects parcel identity, evidence,
-            planning, market context, Strategy, Site Potential and a living report in one guided
-            property file.
+          <p className="mt-3 max-w-sm text-sm leading-relaxed text-muted-foreground">
+            Find a plot on the map, compare prices and check the records behind your decision. Keep
+            your evidence and next steps together in one report.
           </p>
-          <p className="mt-3 max-w-sm text-[11px] leading-relaxed text-muted-foreground">
+          <p className="mt-3 max-w-sm text-sm leading-relaxed text-muted-foreground">
             {BRAND.copy.pilotNote}
           </p>
         </div>
@@ -40,10 +39,10 @@ export function Footer() {
       </div>
       <div className="border-t border-border/60 px-6 py-4">
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-2 md:flex-row md:items-center">
-          <p className="text-[10px] leading-relaxed text-muted-foreground">
+          <p className="text-xs leading-relaxed text-muted-foreground">
             © 2026 Easy Erf. All rights reserved.
           </p>
-          <p className="max-w-2xl text-[10px] leading-relaxed text-muted-foreground md:text-right">
+          <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground md:text-right">
             Easy Erf is an information and investigation platform, not municipal approval,
             professional planning advice, a certified valuation, or legal advice.
           </p>
@@ -70,7 +69,10 @@ function FooterCol({
       <ul className="mt-3 space-y-2 text-xs">
         {links.map((link) => (
           <li key={link.to}>
-            <Link to={link.to} className="text-foreground/80 hover:text-foreground">
+            <Link
+              to={link.to}
+              className="inline-flex min-h-11 items-center text-sm font-medium text-slate-700 hover:text-teal-800 hover:underline"
+            >
               {link.label}
             </Link>
           </li>
@@ -86,8 +88,7 @@ export function FooterMini() {
     <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-20 hidden border-t border-primary-foreground/10 bg-primary/90 px-6 py-2 backdrop-blur-xl md:block">
       <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[10.5px] font-medium text-primary-foreground/55">
         <span className="inline-flex items-center gap-2">
-          <span className="h-1.5 w-1.5 rounded-full bg-success shadow-soft" />
-          © 2026 Easy Erf
+          <span className="h-1.5 w-1.5 rounded-full bg-success shadow-soft" />© 2026 Easy Erf
         </span>
         <nav className="flex flex-wrap items-center gap-x-4 gap-y-1" aria-label="Map footer">
           {MAP_FOOTER_LINKS.map((link) => (

@@ -80,12 +80,7 @@ describe("public Easy Erf product truth guardrails", () => {
   it("keeps the R999 Done-for-You investigation controlled and fail-closed for live launch", () => {
     const source = routeSource("pricing.tsx");
     const scope = projectSource("src", "lib", "humanReview", "scope.ts");
-    const checkout = projectSource(
-      "supabase",
-      "functions",
-      "easy-erf-r999-checkout",
-      "index.ts",
-    );
+    const checkout = projectSource("supabase", "functions", "easy-erf-r999-checkout", "index.ts");
 
     expect(source).toContain("HUMAN_REVIEW_FOCUS_OPTIONS.map");
     expect(source).toContain("{HUMAN_REVIEW_SCOPE_BOUNDARY}");
@@ -101,7 +96,13 @@ describe("public Easy Erf product truth guardrails", () => {
     expect(source).toContain('(checkoutMode !== "test" && checkoutMode !== "live")');
     expect(source).toContain('url.hostname !== "buy.stripe.com"');
     expect(scope).toMatch(/does not provide legal, tax, engineering, architectural, valuation/i);
-    expect(source).toMatch(/does not invent a construction quotation or per-m² build-cost estimate/i);
+    expect(source).toMatch(
+      /does not invent a construction quotation or\s+per-m² build-cost estimate/i,
+    );
+    expect(source).toContain("!hasConfirmedParcel || !ordersOpen()");
+    expect(projectSource("src", "lib", "buyerJourney.ts")).toMatch(
+      /function ordersOpen\(\)\s*\{\s*(?:\/\/[^\n]*\n\s*)?return false;/,
+    );
     expect(scope).toMatch(/buy \/ do-not-buy recommendation/i);
     expect(source).not.toMatch(/ask us anything|what do you want to know/i);
     expect(checkout).toContain("EASY_ERF_R999_PAYMENT_LINK_IDS");
@@ -113,7 +114,9 @@ describe("public Easy Erf product truth guardrails", () => {
       /if \(!inspectEasyErfPaymentLink\([\s\S]*?\)\.contractValid\) continue;/,
     );
     expect(checkout).toContain("lineItems.has_more === false");
-    expect(checkout).toContain('verifiedUrl.searchParams.set("client_reference_id", requestRow.id)');
+    expect(checkout).toContain(
+      'verifiedUrl.searchParams.set("client_reference_id", requestRow.id)',
+    );
     expect(checkout).toContain("mode: checkoutMode");
     expect(checkout).not.toMatch(/sk_(test|live)_|whsec_|plink_[A-Za-z0-9]{8,}/);
     expect(scope).not.toMatch(/guaranteed|approved building plan included/i);
@@ -155,7 +158,9 @@ describe("public Easy Erf product truth guardrails", () => {
     );
 
     expect(source).toMatch(/Where could a building potentially fit\?/i);
-    expect(source).toMatch(/buildable envelope on the map and the same limits from the street side/i);
+    expect(source).toMatch(
+      /buildable envelope on the map and the same limits from the street side/i,
+    );
     expect(source).toMatch(/There are no AI house concepts, generated renders, or facade images/i);
     expect(source).not.toMatch(/generate a visual concept pack/i);
   });

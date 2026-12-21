@@ -32,7 +32,7 @@ const detail = { ...metadata, user_id: B, review_focus: "property_check", review
 const checks = [], network = [], errors = [];
 const browser = await chromium.launch({ headless: true, channel: process.env.EASY_ERF_BROWSER_CHANNEL || undefined });
 async function fixture(actor, width) {
-  const state = { actor, empty: false, suspended: false, delayed: null, renewal: null, roleRevoked: false };
+  const state = { actor, ready: false, approvals: [], empty: false, suspended: false, delayed: null, renewal: null, roleRevoked: false };
   const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: "block" });
   await context.addInitScript(({ keys, session }) => {
     for (const key of keys) localStorage.setItem(key, JSON.stringify(session));
@@ -67,11 +67,29 @@ async function fixture(actor, width) {
         return json(detail);
       }
       if (name === "read_investigation_review") return json(null);
+      const checkedAt = "2026-09-10T00:00:00.000Z";
+      const reviewed = state.ready ? {
+        easyErfInvestigation: {
+          version: 1, parcelId: parcel, syncedAt: checkedAt, workspaceUpdatedAt: checkedAt,
+          sitePotential: { progressState: "not_started" }, identityStatus: "looks_correct", marketAddressSaved: true,
+        },
+        investigationWork: Object.fromEntries(["cadastral_evidence", "ownership_title", "zoning_planning",
+          "property_checks", "market_evidence", "strategy_calculations", "site_potential"].map(key => [key, {
+          source: "Synthetic reviewed record", checkedAt, result: "Checked the synthetic source and recorded outcome.",
+          reason: "Synthetic source unavailable in the exercise.", limitation: "The report explains this limitation.",
+          disposition: key === "property_checks" ? "reviewed" : "unavailable",
+        }])),
+      } : {};
       return json({ schemaVersion: 1, orderId: A, customerId: B, parcelId: parcel, revision: 17,
         canWork: true, canApprove: state.actor === "founder", assets: [], siteProject: null, userData: {
+          ...reviewed,
           normalizedParcel: { id: parcel, source: "manual", sourceLabel: "Independent synthetic fixture",
             erfNumber: "1570", portion: "0", knownFields: [], missingFields: [] },
         } });
+    }
+    if (state.ready && url.origin === base && url.pathname === "/api/investigations/review" && request.method() === "POST") {
+      state.approvals.push(request.postDataJSON());
+      return json({ approved: true, delivered: false });
     }
     if (url.pathname === "/api/admin/support") {
       assert.equal(request.method(), "GET");
@@ -107,6 +125,26 @@ async function screenshot(page, name) {
   await page.screenshot({ path: resolve(artifacts, name) });
 }
 try {
+  const ready = await fixture("founder", 390);
+  ready.state.ready = true;
+  await ready.page.goto(`${base}/investigator#order-${A}`);
+  await ready.page.getByRole("navigation", { name: "Customer investigation steps" }).getByRole("button", { name: /Review report/ }).click();
+  const summary = ready.page.getByRole("form", { name: "Human-only investigation review" });
+  const inputs = summary.getByRole("textbox");
+  for (let i = 0; i < 6; i++) await inputs.nth(i).fill("Synthetic observation " + i);
+  await summary.getByRole("button", { name: "Preview customer summary" }).click();
+  assert.deepEqual(ready.state.approvals, []);
+  const returned = ready.page.waitForResponse(r => r.url() === base + "/api/investigations/review");
+  await summary.getByRole("button", { name: "Approve human-only reviewed version" }).click();
+  await returned;
+  assert.deepEqual(ready.state.approvals, [{
+    action: "human_approve", orderId: A, customerId: B, parcelId: parcel, expectedRevision: 17,
+    content: { bottomLine: "Synthetic observation 0", known: ["Synthetic observation 1"],
+      potential: ["Synthetic observation 2"], risks: ["Synthetic observation 3"],
+      unknowns: ["Synthetic observation 4"], nextSteps: ["Synthetic observation 5"] },
+  }]);
+  await ready.context.close();
+  checks.push("Complete summary sends one intercepted approval for the exact order, customer, parcel and revision. No delivery or AI.");
   // A new token (not a focus event) must retain the real, unsaved report editor.
   const renewal = await fixture("founder", 1440);
   await renewal.page.goto(`${base}/investigator#order-${A}`);
@@ -115,6 +153,43 @@ try {
   const editor = renewal.page.getByRole("form", { name: "Human-only investigation review", includeHidden: true });
   const draft = "Unsaved synthetic human-only findings must survive session renewal.";
   await editor.getByLabel("Bottom line", { exact: true }).fill(draft);
+  const steps = renewalWorkspace.getByRole("navigation", { name: "Customer investigation steps" });
+  await steps.getByRole("button", { name: /Check title/ }).click();
+  assert.equal(await editor.isVisible(), false);
+  const grant = renewalWorkspace.getByLabel(/I have permission to process this document/);
+  await grant.check();
+  await steps.getByRole("button", { name: /Review report/ }).click();
+  await steps.getByRole("button", { name: /Check title/ }).click();
+  assert.equal(await grant.isChecked(), false);
+  await steps.getByRole("button", { name: /Review report/ }).click();
+  assert.equal(await editor.getByRole("textbox", { name: "Bottom line", exact: true }).inputValue(), draft);
+  const fields = editor.getByRole("textbox");
+  assert.equal(await fields.count(), 6);
+  for (let i = 1; i < 6; i++) await fields.nth(i).fill("Synthetic observation " + i);
+  const preview = editor.getByRole("button", { name: "Preview customer summary" });
+  await fields.nth(1).fill("a".repeat(701));
+  await preview.click();
+  await editor.getByRole("alert").waitFor();
+  const approve = editor.getByRole("button", { name: /Approve human-only reviewed version/ });
+  assert.equal(await approve.count(), 0);
+  await fields.nth(1).fill("Synthetic source only");
+  await preview.click();
+  await editor.getByText("Check the customer summary", { exact: true }).waitFor();
+  assert.equal(await approve.isDisabled(), true, "Missing evidence must still block approval");
+  await renewal.page.setViewportSize({ width: 390, height: 844 });
+  await editor.getByText("Check the customer summary", { exact: true }).scrollIntoViewIfNeeded();
+  assert.equal(await renewal.page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+  const header = await renewal.page.locator('header[aria-label="Selected order identity"]').boundingBox();
+  assert.ok(header && header.height < 245, "Phone header leaves room for the review");
+  const heading = editor.getByText("Check the customer summary", { exact: true });
+  await heading.evaluate(element => element.scrollIntoView({ block: "center" }));
+  const visibleSummary = await heading.boundingBox();
+  assert.ok(visibleSummary && visibleSummary.y > header.y + header.height);
+  await screenshot(renewal.page, "staff-summary-phone.png");
+  await renewal.page.setViewportSize({ width: 1440, height: 900 });
+  await fields.nth(1).fill("Updated synthetic source");
+  assert.equal(await approve.count(), 0, "Changed draft requires a new preview");
+  checks.push("Step switching retains the draft and resets permissions. Preview rejects long findings, respects blockers and clears on edit.");
   const selectedStep = await renewalWorkspace.locator('[aria-current="step"]').innerText();
   let finishRenewal, renewalStarted;
   const renewing = new Promise(done => { renewalStarted = done; });

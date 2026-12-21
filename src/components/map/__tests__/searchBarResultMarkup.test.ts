@@ -103,7 +103,7 @@ describe("official search result markup", () => {
     expect(highlightResult).not.toHaveBeenCalled();
   });
 
-  it("does not preserve subset singleton exactness across ambiguous combined sources", () => {
+  it("keeps an erf and portion without a town ambiguous even in a one-result viewport", () => {
     const feature = (id: string, town: string, longitude: number) => ({
       layer: "csg-parcels" as const,
       feature: {
@@ -127,8 +127,9 @@ describe("official search result markup", () => {
     const pilotResults = searchOfficialParcels(query, [candidateA, candidateB]);
     const loadedResults = searchOfficialParcels(query, [candidateA]);
 
-    expect(loadedResults[0].exactMatchBasis).toBe("erf_portion_singleton");
-    expect(loadedResults[0].confidence).toBe("exact_official_match");
+    expect(loadedResults).toHaveLength(1);
+    expect(loadedResults[0].exactMatchBasis).toBeUndefined();
+    expect(loadedResults[0].confidence).toBe("likely_nearby_parcel");
 
     const combined = mergeOfficialParcelSearchResults(query, [pilotResults, loadedResults]);
 

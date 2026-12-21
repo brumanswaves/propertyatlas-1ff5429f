@@ -121,6 +121,14 @@ describe("official parcel search", () => {
     );
   });
 
+  it("keeps town aliases as address hints and never confirms a plot from a street name", () => {
+    const matches = searchOfficialParcels("8 Harbour Road St Francis Bay", parcelIndex);
+    expect(matches).toHaveLength(1);
+    expect(matches[0].confidence).toBe("address_only");
+    expect(matches[0].exactMatchBasis).toBeUndefined();
+    expect(searchOfficialParcels("8 Harbour Road Francis", parcelIndex)).toEqual([]);
+  });
+
   it("promotes erf and portion with compatible area context to an exact official match", () => {
     expect(searchOfficialParcels("Erf 962 portion 0 Sea Vista", parcelIndex)[0]).toMatchObject({
       confidence: "exact_official_match",

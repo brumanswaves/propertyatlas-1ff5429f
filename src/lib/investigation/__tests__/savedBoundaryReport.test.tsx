@@ -58,6 +58,29 @@ const result = (properties: Record<string, unknown>): PublicDataResult => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe("saved boundary shared report projection", () => {
+  it("carries buyer choices into the draft and print view only", () => {
+    const assembly = assembleInvestigation(fixture());
+    assembly.workspaceState.investigation.skippedStepIds = ["title"];
+    assembly.facts.titleDeedSearchable = false;
+    assembly.facts.paidReportSearchable = false;
+    for (const printOnly of [false, true]) {
+      const html = renderToStaticMarkup(
+        <SharedInvestigationReport assembly={assembly} openingControls={{ printOnly }} />,
+      );
+      expect(html).toContain("Checks left open");
+      expect(html).toContain("Check title");
+      expect(html).not.toContain("Working zoning ·");
+      const order = renderToStaticMarkup(
+        <SharedInvestigationReport
+          assembly={assembly}
+          orderId="synthetic"
+          openingControls={{ printOnly }}
+        />,
+      );
+      expect(order).not.toContain("Checks left open");
+    }
+  });
+
   it("renders boundary-present wording without fabricating point, area, approval or writes", () => {
     const snapshot = fixture();
     const before = structuredClone(snapshot);

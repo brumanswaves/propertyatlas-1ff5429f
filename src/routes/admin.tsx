@@ -24,10 +24,7 @@ import { AdminGuard } from "@/components/admin/AdminGuard";
 
 export const Route = createFileRoute("/admin")({
   head: () => ({
-    meta: [
-      { title: "Founder Dashboard | Easy Erf" },
-      { name: "robots", content: "noindex" },
-    ],
+    meta: [{ title: "Founder Dashboard | Easy Erf" }, { name: "robots", content: "noindex" }],
   }),
   component: AdminPage,
 });
@@ -155,8 +152,10 @@ function FounderOperations() {
   const operationalSummary = useMemo(() => {
     const recentErrors = auditRows.filter((row) => row.status !== "ok").length;
     const failedOrders = orders.filter((order) => orderStatus(order) === "failed").length;
-    const doneForYouNeedsAction = orders.filter((order) =>
-      orderPayloadText(order, "orderKind") === "easy_erf_investigation" && orderStatus(order) !== "ready",
+    const doneForYouNeedsAction = orders.filter(
+      (order) =>
+        orderPayloadText(order, "orderKind") === "easy_erf_investigation" &&
+        orderStatus(order) !== "ready",
     ).length;
     const users = new Set<string>();
     for (const order of orders) if (order.user_id) users.add(order.user_id);
@@ -175,7 +174,7 @@ function FounderOperations() {
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <TopNav />
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-16 pt-28 sm:px-6">
+      <main className="ee-workspace mx-auto w-full max-w-7xl flex-1 px-4 pb-16 pt-28 sm:px-6">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -184,14 +183,15 @@ function FounderOperations() {
             <h1 className="mt-2 text-2xl font-semibold tracking-tight md:text-3xl">
               Founder Dashboard
             </h1>
-            <p className="mt-1 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-              Start with customer Done-for-You investigations. System and provider diagnostics stay available below when something needs troubleshooting.
+            <p className="mt-2 max-w-3xl text-base leading-6 text-slate-700">
+              Open the investigation queue to assign work or check a report. Use the diagnostics
+              below if a service needs attention.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link
               to="/investigator"
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#FF6A00] px-5 py-2.5 text-xs font-semibold text-white shadow-soft hover:bg-[#FF7D1F]"
+              className="inline-flex items-center gap-1.5 min-h-12 rounded-xl bg-[#102638] px-5 py-3 text-base font-semibold text-white hover:bg-teal-900"
             >
               <ReceiptText className="h-3.5 w-3.5" /> Review next Done-for-You investigation
             </Link>
@@ -210,18 +210,29 @@ function FounderOperations() {
           </div>
         </header>
 
-        <section className="mt-6 overflow-hidden rounded-[1.5rem] border-2 border-[#FF6A00]/35 bg-[#FFF7ED] shadow-soft" data-done-for-you-admin-priority>
+        <section
+          className="mt-6 overflow-hidden rounded-[1.5rem] border-2 border-[#FF6A00]/35 bg-[#FFF7ED] shadow-soft"
+          data-done-for-you-admin-priority
+        >
           <div className="grid gap-4 p-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
             <div>
-              <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#B24A00]">Customer work first</div>
+              <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#B24A00]">
+                Customer work first
+              </div>
               <h2 className="mt-1 text-xl font-semibold text-[#0D1B2A]">
-                {loading ? "Checking the Done-for-You queue..." : `${operationalSummary.doneForYouNeedsAction} investigation${operationalSummary.doneForYouNeedsAction === 1 ? "" : "s"} need attention`}
+                {loading
+                  ? "Checking the Done-for-You queue..."
+                  : `${operationalSummary.doneForYouNeedsAction} investigation${operationalSummary.doneForYouNeedsAction === 1 ? "" : "s"} need attention`}
               </h2>
               <p className="mt-1 text-sm leading-6 text-[#64748B]">
-                Open the queue to see one clear UP NEXT action. Failed orders are shown as Needs recovery and can be reopened without losing their saved evidence.
+                Open the queue to see one clear UP NEXT action. Failed orders are shown as Needs
+                recovery and can be reopened without losing their saved evidence.
               </p>
             </div>
-            <Link to="/investigator" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#0D1B2A] px-5 py-2 text-sm font-semibold text-white">
+            <Link
+              to="/investigator"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#0D1B2A] px-5 py-2 text-sm font-semibold text-white"
+            >
               Open investigation queue <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
@@ -342,7 +353,7 @@ function FounderOperations() {
                         <td className="px-4 py-3 font-mono text-[11px] text-muted-foreground">
                           {order.user_id
                             ? shortId(order.user_id)
-                            : orderPayloadText(order, "customerEmail") ?? "Unmatched"}
+                            : (orderPayloadText(order, "customerEmail") ?? "Unmatched")}
                         </td>
                         <td className="px-4 py-3">
                           {readableLabel(order.provider || order.provider_id || "Not recorded")}
@@ -351,7 +362,9 @@ function FounderOperations() {
                           <StatusChip status={orderStatus(order)} />
                         </td>
                         <td className="px-4 py-3 tabular-nums">
-                          {order.price_cents > 0 ? formatMoney(order.price_cents) : "No charge recorded"}
+                          {order.price_cents > 0
+                            ? formatMoney(order.price_cents)
+                            : "No charge recorded"}
                         </td>
                         <td className="px-4 py-3 text-muted-foreground">
                           {formatDateTime(order.created_at)}
@@ -441,7 +454,10 @@ function FounderOperations() {
               ) : (
                 <div className="divide-y divide-border">
                   {providerSettings.map((provider) => (
-                    <div key={provider.provider} className="flex items-start justify-between gap-4 py-3">
+                    <div
+                      key={provider.provider}
+                      className="flex items-start justify-between gap-4 py-3"
+                    >
                       <div>
                         <div className="text-xs font-semibold text-foreground">
                           {readableLabel(provider.provider)}
@@ -458,7 +474,10 @@ function FounderOperations() {
                         ) : null}
                       </div>
                       <div className="flex flex-wrap justify-end gap-1.5">
-                        <BooleanChip label={provider.enabled ? "Enabled" : "Disabled"} active={provider.enabled} />
+                        <BooleanChip
+                          label={provider.enabled ? "Enabled" : "Disabled"}
+                          active={provider.enabled}
+                        />
                         {provider.is_active ? <BooleanChip label="Active" active /> : null}
                       </div>
                     </div>
@@ -467,15 +486,23 @@ function FounderOperations() {
               )}
             </OperationalPanel>
 
-            <OperationalPanel title="Live provider checks" icon={<HeartPulse className="h-4 w-4" />}>
+            <OperationalPanel
+              title="Live provider checks"
+              icon={<HeartPulse className="h-4 w-4" />}
+            >
               <div className="divide-y divide-border">
                 {listProviders().map((provider) => {
                   const health = providerHealth[provider.meta.id];
                   const healthy = health?.status === "active";
                   return (
-                    <div key={provider.meta.id} className="flex items-start justify-between gap-4 py-3">
+                    <div
+                      key={provider.meta.id}
+                      className="flex items-start justify-between gap-4 py-3"
+                    >
                       <div>
-                        <div className="text-xs font-semibold text-foreground">{provider.meta.name}</div>
+                        <div className="text-xs font-semibold text-foreground">
+                          {provider.meta.name}
+                        </div>
                         <div className="mt-1 max-w-md text-[11px] leading-relaxed text-muted-foreground">
                           {health?.message ?? provider.meta.description}
                         </div>
@@ -511,9 +538,12 @@ function FounderOperations() {
                 <HardHat className="h-4 w-4" />
               </span>
               <div className="min-w-0 flex-1">
-                <h3 className="text-sm font-semibold text-foreground">Developer and provider diagnostics</h3>
+                <h3 className="text-sm font-semibold text-foreground">
+                  Developer and provider diagnostics
+                </h3>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  These tools are useful for diagnosing upstream data and configuration. They are not business controls and remain separate from customer support actions.
+                  These tools are useful for diagnosing upstream data and configuration. They are
+                  not business controls and remain separate from customer support actions.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Link
@@ -551,10 +581,12 @@ function FounderOperations() {
             </OperationalPanel>
             <OperationalPanel title="Protected actions" icon={<ShieldCheck className="h-4 w-4" />}>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                Refunds, destructive repairs, impersonation and other high-risk support actions remain unavailable unless a real audited backend action exists for them.
+                Refunds, destructive repairs, impersonation and other high-risk support actions
+                remain unavailable unless a real audited backend action exists for them.
               </p>
               <p className="mt-3 text-xs font-medium text-foreground">
-                Customer investigation work and reviewer access use the existing trusted server boundaries rather than exposing privileged credentials in the browser.
+                Customer investigation work and reviewer access use the existing trusted server
+                boundaries rather than exposing privileged credentials in the browser.
               </p>
             </OperationalPanel>
           </div>
@@ -592,7 +624,9 @@ function SectionHeading({
       </span>
       <div>
         <h2 className="text-lg font-semibold tracking-tight text-foreground">{title}</h2>
-        <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{description}</p>
+        <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">
+          {description}
+        </p>
       </div>
     </div>
   );
@@ -619,10 +653,14 @@ function MetricCard({
         </span>
         <span className={attention ? "text-destructive" : "text-accent"}>{icon}</span>
       </div>
-      <div className={`mt-2 text-2xl font-semibold tabular-nums ${attention ? "text-destructive" : "text-foreground"}`}>
+      <div
+        className={`mt-2 text-2xl font-semibold tabular-nums ${attention ? "text-destructive" : "text-foreground"}`}
+      >
         {value}
       </div>
-      {detail ? <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">{detail}</p> : null}
+      {detail ? (
+        <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">{detail}</p>
+      ) : null}
     </div>
   );
 }
@@ -670,15 +708,16 @@ function StatusChip({ status }: { status: string }) {
   const normalized = status.toLowerCase();
   const positive = ["ok", "active", "ready"].includes(normalized);
   const negative = ["failed", "error", "down", "cancelled"].includes(normalized);
-  const label = normalized === "paid"
-    ? "Waiting to start"
-    : normalized === "processing"
-      ? "In progress"
-      : normalized === "failed"
-        ? "Needs recovery"
-        : normalized === "ready"
-          ? "Delivered"
-          : readableLabel(status);
+  const label =
+    normalized === "paid"
+      ? "Waiting to start"
+      : normalized === "processing"
+        ? "In progress"
+        : normalized === "failed"
+          ? "Needs recovery"
+          : normalized === "ready"
+            ? "Delivered"
+            : readableLabel(status);
 
   return (
     <span

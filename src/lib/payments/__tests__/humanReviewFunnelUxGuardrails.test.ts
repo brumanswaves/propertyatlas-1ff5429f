@@ -7,6 +7,7 @@ function source(path: string) {
 }
 
 const pricing = source("src/routes/pricing.tsx");
+const reader = source("src/components/humanReview/HumanReviewedReport.tsx");
 const proof = source("src/components/humanReview/HumanReviewProof.tsx");
 const howItWorks = source("src/routes/how-it-works.tsx");
 const orders = source("src/routes/orders.tsx");
@@ -17,22 +18,30 @@ const scope = source("src/lib/humanReview/scope.ts");
 describe("Done-for-You customer funnel", () => {
   it("shows the full investigation and tangible final report before asking for payment", () => {
     expect(pricing).toContain("<HumanReviewProof />");
-    expect(proof).toContain("R999 is not just a final review");
+    expect(proof).toContain("What we check for R999");
+    expect(proof).toContain(
+      "We build on your work and carry out the standard Easy Erf investigation",
+    );
+    expect(proof).toContain("<SampleReport />");
+    expect(proof).toContain("<HumanReviewedReport");
+    expect(proof).toContain("content={exampleReview}");
+    expect(reader).toContain("HUMAN_REVIEW_CORE_QUESTIONS.map");
+    expect(reader).toContain("content.bottomLine");
     expect(proof).toContain("standard Easy Erf investigation");
     expect(proof).toContain("See the final deliverable before you pay");
-    expect(proof).toContain("Example reviewer bottom line");
-    expect(proof).toContain("What do we know?");
-    expect(proof).toContain("What appears possible?");
-    expect(proof).toContain("What could be a problem?");
-    expect(proof).toContain("What do we not know yet?");
-    expect(proof).toContain("What should be verified next?");
+    expect(reader).toContain("Example reviewer bottom line");
+    expect(scope).toContain("What do we know?");
+    expect(scope).toContain("What appears possible?");
+    expect(scope).toContain("What could be a problem?");
+    expect(scope).toContain("What do we not know yet?");
+    expect(scope).toContain("What should be verified next?");
     expect(proof).toContain("What R999 includes");
     expect(proof).toContain("about 3 business days");
   });
 
   it("makes the selected focus an emphasis while preserving the full standard investigation", () => {
     expect(pricing).toContain("Every R999 order includes the standard Easy Erf investigation");
-    expect(pricing).toContain("This choice sets the emphasis");
+    expect(pricing).toMatch(/This choice sets the\s+emphasis/);
     expect(pricing).toContain("Investigate this property for me · R999");
     expect(scope).toContain("DONE_FOR_YOU_STANDARD_INVESTIGATION_ITEMS");
     expect(scope).toContain("Confirm the exact parcel and working address");

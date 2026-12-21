@@ -7,10 +7,7 @@ function routeSource() {
 }
 
 function guardSource() {
-  return readFileSync(
-    join(process.cwd(), "src", "components", "admin", "AdminGuard.tsx"),
-    "utf8",
-  );
+  return readFileSync(join(process.cwd(), "src", "components", "admin", "AdminGuard.tsx"), "utf8");
 }
 
 describe("Easy Erf Founder Operations guardrails", () => {
@@ -46,8 +43,10 @@ describe("Easy Erf Founder Operations guardrails", () => {
     const source = routeSource();
 
     expect(source).toContain("Protected actions");
-    expect(source).toContain("Refunds, destructive repairs, impersonation and other high-risk support actions remain unavailable unless a real audited backend action exists");
-    expect(source).toContain("existing trusted server boundaries");
+    expect(source.replace(/\s+/g, " ")).toContain(
+      "Refunds, destructive repairs, impersonation and other high-risk support actions remain unavailable unless a real audited backend action exists",
+    );
+    expect(source.replace(/\s+/g, " ")).toContain("existing trusted server boundaries");
     expect(source).not.toContain("service_role");
     expect(source).not.toMatch(/onClick=.*refund/i);
     expect(source).not.toMatch(/onClick=.*grant/i);

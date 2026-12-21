@@ -18,7 +18,8 @@ const investigatorMigration = source("supabase/migrations/20260912133210_secure_
 describe("Easy Erf product recovery guardrails", () => {
   it("does not require a municipal plan, photo or survey to leave Property Checks", () => {
     expect(propertyChecks).toContain("data-property-checks-optional");
-    expect(propertyChecks).toContain("No upload is required to move on");
+    expect(propertyChecks).toContain("Uploads are optional, so you can continue without them.");
+    expect(propertyChecks).toContain("Continue without additional documents");
     expect(propertyChecks).toContain("Continue to Market evidence");
     expect(propertyChecks).not.toContain("const canContinue");
     expect(propertyChecks).not.toContain("disabled={!canContinue}");

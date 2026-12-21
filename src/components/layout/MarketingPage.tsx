@@ -26,30 +26,26 @@ export function MarketingPage({
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <TopNav />
-      <main className="flex-1 pt-24 pb-16">
+      <main className="ee-workspace flex-1 pt-24 pb-16">
         {/* Hero */}
-        <section className="relative overflow-hidden border-b border-border/60 bg-gradient-to-br from-card via-background to-card/40 px-6 py-14 sm:py-20">
-          <div className="pointer-events-none absolute -right-32 -top-32 h-96 w-96 rounded-full bg-primary/10 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-40 -left-20 h-96 w-96 rounded-full bg-accent/10 blur-3xl" />
-          <div className="relative mx-auto max-w-5xl">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">
+        <section className="bg-[#102638] px-5 py-9 text-white sm:px-8 sm:py-14">
+          <div className="mx-auto max-w-5xl">
+            <p className="text-xs font-semibold uppercase tracking-widest text-teal-200">
               {eyebrow}
             </p>
-            <h1 className="mt-3 text-3xl font-semibold tracking-tight text-foreground sm:text-5xl">
+            <h1 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-5xl">
               {title}
             </h1>
             {subtitle && (
-              <p className="mt-4 text-lg font-medium text-foreground/80 sm:text-xl">{subtitle}</p>
+              <p className="mt-4 text-lg font-medium text-slate-100 sm:text-xl">{subtitle}</p>
             )}
             {intro && (
-              <p className="mt-5 max-w-3xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-                {intro}
-              </p>
+              <p className="mt-4 max-w-3xl text-base leading-relaxed text-slate-200">{intro}</p>
             )}
             {heroCta && (
               <Link
                 to={heroCta.to}
-                className="mt-7 inline-flex items-center gap-1.5 rounded-full bg-gradient-brand px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft transition hover:-translate-y-0.5 hover:shadow-glow"
+                className="mt-6 inline-flex min-h-12 items-center gap-2 rounded-xl bg-white px-5 py-3 text-base font-semibold text-[#102638] hover:bg-teal-50"
               >
                 {heroCta.label}
                 <ChevronRight className="h-4 w-4" />
@@ -58,7 +54,7 @@ export function MarketingPage({
           </div>
         </section>
 
-        <div className="mx-auto max-w-5xl px-6 py-12">{children}</div>
+        <div className="mx-auto max-w-5xl px-5 py-8 sm:px-8 sm:py-12">{children}</div>
       </main>
       <Footer />
     </div>
@@ -85,9 +81,13 @@ export function SectionHeading({
   return (
     <header className="mb-6">
       {eyebrow && (
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-accent">{eyebrow}</p>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-accent">
+          {eyebrow}
+        </p>
       )}
-      <h2 className="mt-1 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">{title}</h2>
+      <h2 className="mt-1 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+        {title}
+      </h2>
       {subtitle && <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{subtitle}</p>}
     </header>
   );
@@ -117,7 +117,7 @@ export function Card({
         </div>
       )}
       <h3 className="text-base font-semibold tracking-tight text-foreground">{title}</h3>
-      <div className="mt-1.5 text-[13.5px] leading-relaxed text-muted-foreground">{children}</div>
+      <div className="mt-1.5 text-base leading-6 text-slate-700">{children}</div>
     </div>
   );
 }
@@ -137,7 +137,7 @@ export function NumberedStep({
         Step {step}
       </div>
       <h3 className="mt-2 text-base font-semibold tracking-tight text-foreground">{title}</h3>
-      <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted-foreground">{children}</p>
+      <p className="mt-1.5 text-base leading-6 text-slate-700">{children}</p>
     </div>
   );
 }
@@ -156,7 +156,9 @@ export function CTASection({
   return (
     <section className="mt-12 overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-primary/10 via-card to-accent/10 p-8 text-center shadow-panel sm:p-12">
       <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">{title}</h2>
-      <p className="mx-auto mt-3 max-w-2xl text-sm text-muted-foreground sm:text-base">{description}</p>
+      <p className="mx-auto mt-3 max-w-2xl text-sm text-muted-foreground sm:text-base">
+        {description}
+      </p>
       <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
         <Link
           to={primary.to}

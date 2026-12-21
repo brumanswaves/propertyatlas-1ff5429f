@@ -69,9 +69,13 @@ function AccountPage() {
   const { user, loading } = useAuth();
   const navigate = useNavigate();
   useEffect(() => {
-    if (!loading && !user) navigate({ to: "/auth", search: {
-      redirect: `${window.location.pathname}${window.location.search}${window.location.hash}`,
-    } });
+    if (!loading && !user)
+      navigate({
+        to: "/auth",
+        search: {
+          redirect: `${window.location.pathname}${window.location.search}${window.location.hash}`,
+        },
+      });
   }, [loading, navigate, user]);
   if (loading || !user) return null;
   return <AccountLoader key={user.id} ownerId={user.id} />;
@@ -86,21 +90,48 @@ function AccountLoader({ ownerId }: { ownerId: string }) {
     void (async () => {
       try {
         const current = await supabase.auth.getSession();
-        if (current.error || current.data.session?.user.id !== ownerId) throw new Error("Account changed");
+        if (current.error || current.data.session?.user.id !== ownerId)
+          throw new Error("Account changed");
         const verified = await supabase.auth.getUser(current.data.session.access_token);
-        if (verified.error || verified.data.user?.id !== ownerId) throw new Error("Account unavailable");
+        if (verified.error || verified.data.user?.id !== ownerId)
+          throw new Error("Account unavailable");
         if (!cancelled) setAccount({ user: verified.data.user });
       } catch {
         if (!cancelled) setAccount({ user: null });
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [ownerId, attempt]);
   const loaded = account;
-  if (!loaded?.user) return <div className="min-h-screen bg-background"><TopNav /><main className="mx-auto max-w-5xl px-4 pt-28">
-    <h1 className="text-2xl font-semibold">Your Easy Erf account</h1>
-    {loaded ? <div role="alert" className="mt-4"><p>Your account details could not be loaded. Please try again.</p><Button className="mt-3" onClick={() => { setAccount(null); setAttempt(value => value + 1); }}>Try loading again</Button></div> : <p className="mt-4" role="status">Loading your account details...</p>}
-  </main></div>;
+  if (!loaded?.user)
+    return (
+      <div className="min-h-screen bg-background">
+        <TopNav />
+        <main className="ee-workspace mx-auto max-w-5xl px-4 pt-28">
+          <h1 className="text-2xl font-semibold">Your Easy Erf account</h1>
+          {loaded ? (
+            <div role="alert" className="mt-4">
+              <p>Your account details could not be loaded. Please try again.</p>
+              <Button
+                className="mt-3"
+                onClick={() => {
+                  setAccount(null);
+                  setAttempt((value) => value + 1);
+                }}
+              >
+                Try loading again
+              </Button>
+            </div>
+          ) : (
+            <p className="mt-4" role="status">
+              Loading your account details...
+            </p>
+          )}
+        </main>
+      </div>
+    );
   return <AccountEditor key={ownerId} user={loaded.user} />;
 }
 
@@ -111,11 +142,15 @@ function AccountEditor({ user }: { user: User }) {
     const metadata = user.user_metadata ?? {};
     const fullName = metadataText(metadata.full_name) || metadataText(metadata.name);
     const [fallbackFirst = "", ...fallbackLast] = fullName.trim().split(/\s+/).filter(Boolean);
-    return { firstName: typeof metadata.first_name === "string" ? metadata.first_name : fallbackFirst,
-      lastName: typeof metadata.last_name === "string" ? metadata.last_name : fallbackLast.join(" "),
+    return {
+      firstName: typeof metadata.first_name === "string" ? metadata.first_name : fallbackFirst,
+      lastName:
+        typeof metadata.last_name === "string" ? metadata.last_name : fallbackLast.join(" "),
       displayName: metadataText(metadata.display_name) || getUserDisplayName(user),
-      phone: metadataText(metadata.phone), profileType: metadataText(metadata.profile_type),
-      defaultMarket: metadataText(metadata.default_market) };
+      phone: metadataText(metadata.phone),
+      profileType: metadataText(metadata.profile_type),
+      defaultMarket: metadataText(metadata.default_market),
+    };
   });
   const [firstName, setFirstName] = useState(initial.firstName);
   const [lastName, setLastName] = useState(initial.lastName);
@@ -131,7 +166,10 @@ function AccountEditor({ user }: { user: User }) {
   useEffect(() => {
     mounted.current = true;
     lifetime.current = new AbortController();
-    return () => { mounted.current = false; lifetime.current?.abort(); };
+    return () => {
+      mounted.current = false;
+      lifetime.current?.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -140,15 +178,18 @@ function AccountEditor({ user }: { user: User }) {
       setIsAdmin(false);
       return;
     }
-    void Promise.resolve(supabase
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", user.id)
-      .eq("role", "admin")
-      .maybeSingle())
+    void Promise.resolve(
+      supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .eq("role", "admin")
+        .maybeSingle(),
+    )
       .then(({ data }) => {
         if (!cancelled) setIsAdmin(Boolean(data));
-      }).catch(() => {
+      })
+      .catch(() => {
         if (!cancelled) setIsAdmin(false);
       });
     return () => {
@@ -172,18 +213,28 @@ function AccountEditor({ user }: { user: User }) {
     const fullName = [cleanFirst, cleanLast].filter(Boolean).join(" ");
 
     try {
-    await saveAccountPreferences(supabase, user.id, {
-        first_name: cleanFirst,
-        last_name: cleanLast,
-        display_name: cleanDisplay || fullName,
-        full_name: fullName || cleanDisplay,
-        phone: phone.trim(),
-        profile_type: profileType,
-        default_market: defaultMarket.trim(),
-    }, lifetime.current?.signal);
-    if (mounted.current) toast.success("Account saved");
+      await saveAccountPreferences(
+        supabase,
+        user.id,
+        {
+          first_name: cleanFirst,
+          last_name: cleanLast,
+          display_name: cleanDisplay || fullName,
+          full_name: fullName || cleanDisplay,
+          phone: phone.trim(),
+          profile_type: profileType,
+          default_market: defaultMarket.trim(),
+        },
+        lifetime.current?.signal,
+      );
+      if (mounted.current) toast.success("Account saved");
     } catch (error) {
-      if (mounted.current) toast.error(error instanceof Error ? error.message : "Your account could not be saved. Your edits are still here.");
+      if (mounted.current)
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Your account could not be saved. Your edits are still here.",
+        );
     } finally {
       savePending.current = false;
       if (mounted.current) setSaving(false);
@@ -193,18 +244,23 @@ function AccountEditor({ user }: { user: User }) {
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <TopNav />
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-16 pt-28 sm:px-6">
+      <main className="ee-workspace mx-auto w-full max-w-5xl flex-1 px-4 pb-16 pt-28 sm:px-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
               <Settings2 className="h-3 w-3 text-accent" /> Account
             </span>
-            <h1 className="mt-2 text-2xl font-semibold tracking-tight md:text-3xl">Your Easy Erf account</h1>
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight md:text-3xl">
+              Your Easy Erf account
+            </h1>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-              Keep the account details that help Easy Erf identify you and make the product more useful. These fields are user preferences, not official property evidence.
+              Keep the account details that help Easy Erf identify you and make the product more
+              useful. These fields are user preferences, not official property evidence.
             </p>
           </div>
-          <Link to="/account/password" className="text-sm font-semibold underline">Set or change password</Link>
+          <Link to="/account/password" className="text-sm font-semibold underline">
+            Set or change password
+          </Link>
           <Link
             to="/dashboard"
             className="inline-flex rounded-full border border-border bg-card px-4 py-2 text-xs font-semibold text-foreground shadow-soft hover:bg-muted"
@@ -223,7 +279,8 @@ function AccountEditor({ user }: { user: User }) {
               <div>
                 <h2 className="text-lg font-semibold tracking-tight">Account details</h2>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  Your email comes from the signed-in identity provider. The editable fields below are stored as account metadata.
+                  Your email comes from the signed-in identity provider. The editable fields below
+                  are stored as account metadata.
                 </p>
               </div>
             </div>
@@ -254,7 +311,11 @@ function AccountEditor({ user }: { user: User }) {
                 <Input id="email" value={user.email ?? ""} readOnly className="bg-muted/60" />
               </Field>
               <Field label="Phone (optional)" id="phone">
-                <Input id="phone" value={phone} onChange={(event) => setPhone(event.target.value)} />
+                <Input
+                  id="phone"
+                  value={phone}
+                  onChange={(event) => setPhone(event.target.value)}
+                />
               </Field>
 
               <div className="sm:col-span-2 mt-2 border-t border-border pt-5">
@@ -262,7 +323,8 @@ function AccountEditor({ user }: { user: User }) {
                   <MapPin className="h-3.5 w-3.5" /> Investigation preferences
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  These preferences can help tailor product defaults later. They do not alter property evidence or planning conclusions.
+                  These preferences can help tailor product defaults later. They do not alter
+                  property evidence or planning conclusions.
                 </p>
               </div>
 
@@ -309,10 +371,13 @@ function AccountEditor({ user }: { user: User }) {
 
             <AccountCard icon={<CreditCard className="h-4 w-4" />} title="Billing & access">
               <p className="text-xs leading-relaxed text-muted-foreground">
-                Easy Erf does not currently sell a recurring subscription. Third-party provider reports are not purchased through a live Easy Erf checkout today.
+                Easy Erf does not currently sell a recurring subscription. Third-party provider
+                reports are not purchased through a live Easy Erf checkout today.
               </p>
               <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                Your saved investigations and done-for-you reports are available in My Properties. Paid investigation status stays with its property. This account page does not invent a balance or payment history.
+                Your saved investigations and done-for-you reports are available in My Properties.
+                Paid investigation status stays with its property. This account page does not invent
+                a balance or payment history.
               </p>
               <Link
                 to="/pricing"
@@ -325,7 +390,8 @@ function AccountEditor({ user }: { user: User }) {
             {isAdmin && (
               <AccountCard icon={<ShieldCheck className="h-4 w-4" />} title="Founder Operations">
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  This account has the Easy Erf admin role. Founder Operations remains protected by the same admin-role guard used throughout the existing admin area.
+                  This account has the Easy Erf admin role. Founder Operations remains protected by
+                  the same admin-role guard used throughout the existing admin area.
                 </p>
                 <Link
                   to="/admin"
@@ -344,7 +410,9 @@ function AccountEditor({ user }: { user: User }) {
             <div>
               <h2 className="text-sm font-semibold">Account scope</h2>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                Security, billing, notifications and entitlements will only appear here when Easy Erf has a real connected control or source of truth for them. Technical backend settings remain outside the normal customer account experience.
+                Security, billing, notifications and entitlements will only appear here when Easy
+                Erf has a real connected control or source of truth for them. Technical backend
+                settings remain outside the normal customer account experience.
               </p>
             </div>
           </div>
@@ -365,11 +433,21 @@ function Field({ label, id, children }: { label: string; id: string; children: R
   );
 }
 
-function AccountCard({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
+function AccountCard({
+  icon,
+  title,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  children: ReactNode;
+}) {
   return (
     <section className="rounded-2xl border border-border bg-card p-4 shadow-soft">
       <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-        <span className="grid h-7 w-7 place-items-center rounded-lg bg-muted text-foreground">{icon}</span>
+        <span className="grid h-7 w-7 place-items-center rounded-lg bg-muted text-foreground">
+          {icon}
+        </span>
         {title}
       </div>
       <div className="mt-3">{children}</div>
@@ -381,7 +459,9 @@ function AccountLine({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-start justify-between gap-4 border-b border-border py-2 text-xs last:border-b-0">
       <span className="text-muted-foreground">{label}</span>
-      <span className="max-w-[60%] break-words text-right font-medium text-foreground">{value}</span>
+      <span className="max-w-[60%] break-words text-right font-medium text-foreground">
+        {value}
+      </span>
     </div>
   );
 }

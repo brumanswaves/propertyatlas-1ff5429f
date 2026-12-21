@@ -331,7 +331,7 @@ function PricingPage() {
     return (
       <div className="flex min-h-screen flex-col bg-[#F7FBFF]">
         <TopNav signInHref={signInHref} onSignIn={prepareSignIn} />
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-20 pt-28 sm:px-6">
+        <main className="ee-workspace mx-auto w-full max-w-5xl flex-1 px-4 pb-20 pt-28 sm:px-6">
           <header className="overflow-hidden rounded-[2rem] bg-[#0D1B2A] px-5 py-8 text-white shadow-[0_28px_80px_-55px_rgba(13,27,42,0.75)] sm:px-8 sm:py-10">
             <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#FFB86B]">
               <ShieldCheck className="h-3.5 w-3.5" /> {DONE_FOR_YOU_INVESTIGATION_NAME} · R999
@@ -387,7 +387,7 @@ function PricingPage() {
   return (
     <div className="flex min-h-screen flex-col bg-[#F7FBFF]">
       <TopNav signInHref={signInHref} onSignIn={prepareSignIn} />
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-20 pt-28 sm:px-6">
+      <main className="ee-workspace mx-auto w-full max-w-6xl flex-1 px-4 pb-20 pt-28 sm:px-6">
         <header className="overflow-hidden rounded-[2rem] bg-[#0D1B2A] px-5 py-8 text-white shadow-[0_28px_80px_-55px_rgba(13,27,42,0.75)] sm:px-8 sm:py-10">
           <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#FFB86B]">
             <ShieldCheck className="h-3.5 w-3.5" /> {DONE_FOR_YOU_INVESTIGATION_NAME} · R999

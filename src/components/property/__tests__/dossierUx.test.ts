@@ -12,9 +12,10 @@ describe("official dossier UX guardrails", () => {
 
     expect(home).toContain("BRAND.site");
     expect(nav).toContain("Easy Erf");
-    expect(home).toContain("Every erf. All the facts.");
-    expect(home).toContain("Research any");
-    expect(home).toContain("South African erf.");
+    expect(home).toContain("Find a plot. Check its erf number.");
+    expect(home).toContain("Coverage varies by area.");
+    expect(home).toContain("Tap a plot to see its erf number");
+    expect(home).not.toContain("Every erf. All the facts.");
     expect(home).toContain("officialParcels={officialParcelIndex}");
     expect(home).toContain("onOpenOfficialWorkbench={handleOfficialSearchPick}");
     expect(home).toContain("onHighlightOfficialFromSearch={handleOfficialSearchHighlight}");
@@ -46,57 +47,54 @@ describe("official dossier UX guardrails", () => {
     expect(search).toContain("Address Search");
     expect(search).toContain("Erf Search");
     expect(search).toContain("Search by street address or place name.");
-    expect(search).toContain(
-      "Search by Deeds Office, township, erf number, portion, LPI, or parcel key.",
-    );
     expect(search).toContain("loadPilotParcelRegistry");
-    expect(search).toContain("searchPilotParcelRegistry");
-    expect(search.indexOf("searchPilotParcelRegistry")).toBeLessThan(
-      search.indexOf("searchOfficialParcels(submittedErfQuery"),
+    expect(search).toContain("searchPilotParcelRegistry(submittedErfQuery");
+    expect(search).toContain("const loaded = searchOfficialParcels(");
+    expect(search.indexOf("searchPilotParcelRegistry(submittedErfQuery")).toBeLessThan(
+      search.indexOf("const loaded = searchOfficialParcels("),
     );
-    expect(search).toContain("Kouga / St Francis pilot registry");
-    expect(search).toContain("No indexed pilot parcel match found");
-    expect(search).toContain("Pilot registry loaded:");
-    expect(search).toContain("Google address suggestion");
-    expect(search).toContain("fetchAddressAutocompleteSuggestions");
-    expect(search).toContain("fetchAddressPlaceDetails");
-    expect(search).toContain("isAddressAutocompleteConfigured");
-    expect(search).toContain("searchByCoordinate");
-    expect(search).toContain("Checking official parcel match...");
-    expect(search).toContain("Address matched to official parcel");
-    expect(search).toContain("Likely nearby parcel match");
+    expect(search).toContain("mergeOfficialParcelSearchResults(submittedErfQuery");
+    expect(search).toContain('p.layer === "csg-parcels"');
+    expect(search).toContain("!p.properties.propertyatlas_test_geometry");
+    expect(search).toContain('p.properties.propertyatlas_fallback !== "test"');
+    expect(search).toContain("The local index is unavailable. Results may be incomplete.");
+    expect(search).toContain("The wider search is unavailable.");
+    expect(search).toContain("No match in the available records.");
     expect(search).toContain("Highlight erf on map");
-    expect(search).toContain("Open Workbench");
-    expect(search).toContain(
-      "Address found, but no official parcel boundary match was found for this",
-    );
-    expect(search).toContain("Selecting this zooms to the coordinate");
-    expect(search).toContain("Address suggestions are temporarily unavailable.");
-    expect(search).toContain(
-      "Address autocomplete is not configured yet. Add VITE_GOOGLE_MAPS_API_KEY",
-    );
-    expect(search).toContain("Address Search");
-    expect(search).toContain("Erf Search");
-    expect(search).toContain("Deeds Office");
+    expect(search).toContain("onOpenWorkbench(result)");
     expect(search).toContain("Township / area");
     expect(search).toContain("Erf number");
-    expect(search).toContain("Portion number, default 0");
+    expect(search).toContain('aria-label="Portion number"');
+    expect(search).toContain("Leave blank if unknown");
     expect(search).toContain("LPI or parcel key");
-    expect(search).toContain("Search official parcel identity");
+    expect(search).toContain("Find erf");
     expect(search).toContain("searchOfficialPublicParcelsByIdentity");
-    expect(search).toContain("Checking broader official data");
-    expect(search).toContain("No indexed pilot parcel match found");
-    expect(search).toContain("typed township/area");
-    expect(search).toContain("Suggested from loaded map area");
     expect(search).toContain("loadedAreaTerms");
-    expect(search).toContain("Registry label:");
-    expect(search).toContain("selectedOfficeHasLoadedCoverage");
+    expect(search).toContain("context.townshipOptions");
+    const address = read("src/components/map/AddressLookup.tsx");
+    const locator = read("src/lib/search/mapLocator.ts");
+    expect(search).toContain("<AddressLookup");
+    expect(search).toContain("onLocateAddress?.(pin)");
+    expect(address).toContain("locateOnMap(submitted, controller.signal)");
+    expect(address).toContain("Address lookup is paused.");
+    expect(address).toContain("Address lookup is unavailable.");
+    expect(address).toContain("Search sends this address to Mapbox to place a temporary pin.");
+    expect(address).toContain("Check the erf number, township and portion");
+    expect(address).toContain("locate(pin)");
+    expect(address).not.toContain("onOpenOfficialWorkbench");
+    expect(locator).toContain('VITE_ENABLE_TEMPORARY_LOCATOR === "true"');
+    expect(locator).toContain('permanent: "false"');
+    expect(locator).toContain('autocomplete: "false"');
+    expect(locator).toContain('country: "za"');
+    expect(locator).toContain('credentials: "omit"');
+    expect(locator).toContain('cache: "no-store"');
+    expect(locator).not.toMatch(/localStorage|supabase|VITE_GOOGLE_MAPS_API_KEY/);
     expect(search).toContain("Erf numbers repeat across South Africa");
     expect(search).toContain("confidenceLabel");
     expect(search).toContain("erfResults.length === 0");
     expect(search).toContain("z-[90]");
     expect(search).toContain("max-h-[min(74vh,34rem)]");
-    expect(search).toContain("click the parcel outline");
+    expect(home).toContain("Location pin only. Tap an outline.");
     expect(search).not.toMatch(/national erf search/i);
     expect(search).not.toMatch(/global erf search/i);
     expect(search).not.toContain("PROPERTIES");
@@ -118,8 +116,8 @@ describe("official dossier UX guardrails", () => {
     expect(home).not.toContain("<AddPropertyDialog");
     expect(home).not.toContain("Add property");
     expect(home).not.toContain("onClick={() => setAddOpen(true)}");
-    expect(home).toContain("showHomeMapStatusCard = false");
-    expect(home).toContain("{showHomeMapStatusCard && (");
+    expect(home).not.toContain("showHomeMapStatusCard");
+    expect(home).toContain("{browsing && !picked && !searchHighlight && (");
   });
 
   it("opens exact official search results through the canonical Workbench path", () => {
@@ -130,7 +128,9 @@ describe("official dossier UX guardrails", () => {
 
     expect(search).toContain("onHighlightOfficialFromSearch");
     expect(search).toContain("onLocateAddress");
-    expect(search).toContain("onHighlightOfficialFromSearch?.(officialMatch)");
+    expect(search).toContain("onHighlightOfficialFromSearch?.(result)");
+    expect(resultAction).toContain("Boolean(result.parcel)");
+    expect(resultAction).toContain("actions.highlightResult(result)");
     expect(resultAction).toContain("shouldOpenOfficialWorkbenchDirectly");
     expect(resultAction).toContain('result.confidence === "exact_official_match"');
     expect(search).toContain("selectOfficialErfResult(selectedResult");
@@ -139,9 +139,9 @@ describe("official dossier UX guardrails", () => {
     expect(search).not.toContain("event.stopPropagation()");
     expect(search).toContain("onOpenOfficialWorkbench?.(result)");
     expect(home).toContain("handleOfficialSearchHighlight");
-    expect(home).toContain("Click the highlighted erf to open the Workbench.");
-    expect(home).toContain("Boundary highlight unavailable until the layer loads.");
-    expect(home).toContain("This is still an exact official match");
+    expect(home).toContain("Tap inside the orange outline, then choose Save plot.");
+    expect(home).toContain("Outline unavailable. Check the identity in the search results.");
+    expect(home).toContain("Outline unavailable. Exact match in the search results.");
     expect(home).not.toContain("nearby official parcel outline");
     expect(map).toContain("searchHighlightOfficialParcel");
     expect(map).toContain("confidence?:");
@@ -174,9 +174,7 @@ describe("official dossier UX guardrails", () => {
     );
     expect(map).toContain("position.coords.accuracy");
     expect(map).toContain("Location accuracy: about");
-    expect(map).toContain(
-      "Approximate location. Search or click a parcel for official erf research.",
-    );
+    expect(map).toContain("Approximate location. Check the street before picking a plot.");
     expect(map).toContain("map.flyTo({");
     expect(map).toContain("center: lngLat");
     expect(map).not.toContain('localStorage.setItem("userLocation');
@@ -290,7 +288,11 @@ describe("official dossier UX guardrails", () => {
     expect(panel).toContain("Parcel size / area");
     expect(panel).toContain("hasParcelArea ?");
     expect(panel).toContain("Boundary status");
-    expect(panel).toContain("Boundary shown on map from selected public parcel layer");
+    expect(panel).toContain(
+      "Map location available. Check the legal boundary against the survey diagram.",
+    );
+    expect(panel).toContain("Boundary unconfirmed");
+    expect(panel).not.toContain("Boundary shown on map from selected public parcel layer");
     expect(panel).toContain("I checked this source");
     expect(panel).toContain("Identity looks correct");
     expect(panel).toContain("Identity uncertain");
@@ -376,7 +378,7 @@ describe("official dossier UX guardrails", () => {
     expect(checklist).not.toContain("Lightstone");
     expect(checklist).not.toContain("WinDeed");
     expect(panel).toContain('title: "Paid Reports"');
-    expect(panel).toContain("Upload Lightstone, WinDeed, SG, zoning, title deed");
+    expect(panel).toContain("Choose a provider or upload a Lightstone or WinDeed PDF");
   });
 
   it("clarifies the active workbench section and keeps overview as the only first-read section", () => {
@@ -403,7 +405,7 @@ describe("official dossier UX guardrails", () => {
     expect(panel).toContain("Build listing, comp, and local market evidence for this erf.");
     expect(panel).toContain('title: "Paid Reports"');
     expect(panel).toContain(
-      "Upload Lightstone, WinDeed, SG, zoning, title deed, or other source documents.",
+      "Choose a provider or upload a Lightstone or WinDeed PDF.",
     );
     expect(panel).toContain('title: "Strategy Lab"');
     expect(panel).toContain(
@@ -445,8 +447,9 @@ describe("official dossier UX guardrails", () => {
     expect(panel).toContain("onClick={() => selectWorkbenchTab(item.id)}");
     expect(panel).toContain('aria-current={active ? "page" : undefined}');
     expect(panel).toContain("workspaceState.saved");
-    expect(panel).toContain("Saved / unsaved changes");
-    expect(panel).toContain('"Unsaved"');
+    expect(panel).toContain("Unsaved changes");
+    expect(panel).toContain("Draft saved");
+    expect(panel).toContain("Save draft on this device");
     expect(panel).toContain("handleBackToMap");
     expect(panel).toContain("min-h-11");
     expect(panel).toContain("sticky top-0 z-30");
@@ -465,10 +468,20 @@ describe("official dossier UX guardrails", () => {
 
     expect(dossierSave).toContain("setWorkspacePatch({ saved: true, dirty: false })");
     expect(dossierSave).toContain("Could not save changes to this erf file. Please try again.");
-    expect(headerActions).toContain("Save Changes");
+    expect(headerActions).toContain("Save draft on this device");
     expect(headerActions).toContain("onClick={saveErfFile}");
-    expect(headerActions).toContain("disabled={!workspaceState.dirty}");
-    expect(headerActions).toContain("All changes saved");
+    expect(headerActions).toContain("disabled={!workspaceState.dirty || returningToComparison}");
+    expect(headerActions).toContain("No unsaved changes on this device");
+    expect(headerActions).toContain("Save and return to comparison");
+    const back = panel.slice(
+      panel.indexOf("async function returnToComparison()"),
+      panel.indexOf("function handleBackToMap()"),
+    );
+    expect(back).toContain("await flushSavedInvestigation(parcelId, userId)");
+    expect(back.indexOf("await flushSavedInvestigation")).toBeLessThan(
+      back.indexOf('window.location.assign("/dashboard#comparison")'),
+    );
+    expect(back).toContain("Save not confirmed. Your draft is still here.");
     expect(headerActions).toContain("onClick={toggleSave}");
     expect(headerActions).toContain('aria-label={saved ? "Saved erf" : "Save erf"}');
   });
@@ -512,7 +525,8 @@ describe("official dossier UX guardrails", () => {
     expect(read("src/components/property/investigation/InvestigationProgress.tsx")).toContain(
       "Guided Investigation",
     );
-    expect(reportBuilder).toContain("buildPropertyInvestigation");
+    expect(reportBuilder).toContain("deriveInvestigationFacts(investigationInput)");
+    expect(reportBuilder).toContain('activeStep.id !== "report"');
     expect(read("src/components/property/investigation/ConfirmPropertyStep.tsx")).toContain(
       "Confirm this is the correct erf",
     );
@@ -524,8 +538,8 @@ describe("official dossier UX guardrails", () => {
     expect(panel).toContain("Return to guided investigation");
     expect(panel).toContain("guidedReturnStepId");
     expect(panel).toContain("continueGuidedFromExpert");
-    expect(panel).toContain("patchSavedPropertyUserData(parcelId");
-    expect(panel).toContain("}, supabase, baseline)");
+    expect(panel).toMatch(/patchSavedPropertyUserData\(\s*parcelId,/);
+    expect(panel).toMatch(/},\s*supabase,\s*baseline,\s*{ accessToken, signal, assertCurrent }/);
     expect(panel).toContain("flushSavedInvestigation(parcelId, user.id");
     expect(panel).toContain("buildSavedParcelMapHref");
     expect(panel).toContain("shareOfficialPropertyLink");
@@ -581,7 +595,7 @@ describe("official dossier UX guardrails", () => {
     expect(panel).not.toContain('["Market", "Needs comps", "text-[#9A4A09]"]');
     expect(panel).not.toContain('["Strategy", "Not started", "text-[#64748B]"]');
     expect(panel).toContain(
-      "Optional confidence upgrades. Buy a report or upload a PDF you already purchased; the",
+      "Optional evidence for this plot. Only add reports you have permission to store",
     );
     expect(panel).not.toContain("What do you want to understand first?");
     expect(panel).not.toContain("Current StoepStep");
@@ -595,12 +609,15 @@ describe("official dossier UX guardrails", () => {
     expect(tabProgress).toContain(
       "Market step started. Save a listing, comp, address or note to move toward Strategy.",
     );
-    expect(panel).toContain("Buy a report");
-    expect(panel).toContain("Upload report PDF");
+    expect(panel).toContain("View property report options");
+    const reports = read("src/components/property/tabs/ReportsTab.tsx");
+    expect(reports).toContain("Visit {providerLabel(provider)}");
+    expect(reports).toContain("onUpload={uploadPaidReport}");
     expect(panel).toContain("free");
-    expect(panel).toContain("workflow still works");
+    expect(panel).toContain("continue to zoning without buying a report");
     expect(panel).toContain("Erf File");
-    expect(panel).toContain("Saved / unsaved changes");
+    expect(panel).toContain("Unsaved changes");
+    expect(panel).toContain("Draft saved");
     expect(panel).toContain("saveErfFile");
     expect(panel).toContain("shareErfFile");
     expect(panel).toContain("You made changes to this erf file. Leave without saving?");
@@ -674,7 +691,8 @@ describe("official dossier UX guardrails", () => {
     expect(dossier).toContain("parcel={parcel}");
     expect(dossier).toContain("guidedStrategyReturn ? undefined");
     expect(dossier).toContain("guidedReturn={guidedStrategyReturn}");
-    expect(strategyLab).toContain("Every input autosaves as a draft for this erf");
+    expect(strategyLab).toContain("Your entries stay in a draft");
+    expect(strategyLab).toContain("Tap a plan to jump down to its calculator");
     expect(strategyLab).toContain("Deal Snapshot");
     expect(strategyLab).toContain("Property-derived inputs");
     expect(strategyLab).toContain("What Easy Erf can safely prefill");
@@ -688,6 +706,8 @@ describe("official dossier UX guardrails", () => {
     expect(strategyLab).toContain("calculateResidualLandValue");
     expect(strategyLab).toContain("calculateDevelopmentSensitivity");
     expect(strategyLab).toContain("buildStrategyPropertyInputFacts");
+    expect(strategyLab).toContain("Buy and live in it");
+    expect(strategyLab).toContain("Buy, renovate and live in it");
     expect(strategyLab).toContain("Buy and hold rental");
     expect(strategyLab).toContain("Development to rent");
     expect(strategyLab).toContain("STR / Airbnb");
@@ -696,21 +716,21 @@ describe("official dossier UX guardrails", () => {
     expect(strategyLab).toContain("Choose another scenario");
     expect(strategyLab).toContain("Use this scenario in report");
     expect(strategyLab).toContain("Continue to Easy Erf Report");
-    expect(strategyLab).toContain("Guided Investigation / Strategy");
+    expect(strategyLab).toContain("Step 8 · Strategy");
     expect(strategyLab).toContain("1. Choose a strategy");
-    expect(strategyLab).toContain("2. Review assumptions");
+    expect(strategyLab).toContain("2. Enter your numbers");
     expect(strategyLab).toContain("3. Review the result");
     expect(strategyLab).toContain("Advanced assumptions");
     expect(strategyLab).toContain("Use this scenario and continue");
     expect(strategyLab).not.toContain("disabled={!chosenScenario}");
     expect(strategyLab).toContain("showDirectReport: !isGuided");
-    expect(strategyLab).toContain("await completeGuidedStrategyScenario(async () => {");
+    expect(strategyLab).toMatch(/await completeGuidedStrategyScenario\(\s*async \(\) => \{/);
     expect(strategyLab).toContain("await queue?.flush()");
     expect(strategyLab).toContain('queue?.getStatus().status !== "saved"');
     expect(strategyLab).not.toContain(
       "Guided Investigation " + String.fromCharCode(0xc2, 0xb7) + " Step 8 of 10",
     );
-    expect(strategyLab).toContain("Guided completion · Strategy");
+    expect(strategyLab).toContain("Ready for your report?");
     expect(marketEvidence).toContain("Active listing for this erf");
     expect(marketEvidence).toContain("Import active listing for this erf");
     expect(marketEvidence).toContain("Import comparable listing or sale");
@@ -765,10 +785,10 @@ describe("official dossier UX guardrails", () => {
     expect(reportsTab).not.toContain("Extraction and AI summary are not");
     expect(reportsTab).toContain("Replace PDF");
     expect(reportsTab).toContain("Remove");
-    expect(reportsTab).toContain("https://www.lightstoneproperty.co.za/");
+    expect(reportsTab).toContain("<LightstoneSearch parcel={parcel}"); expect(read("src/components/property/investigation/LightstoneSearch.tsx")).toContain("https://www.lightstoneproperty.co.za/content/avm_search.aspx?pr=1");
     expect(reportsTab).toContain("https://www.windeed.co.za/wpr/");
     expect(reportsTab).toContain('status: "outbound_purchase_click"');
-    expect(reportsTab).toContain("purchase and download on the provider website");
+    expect(reportsTab).toContain("The provider charges separately.");
     expect(reportsTab).not.toContain("{r.description}");
     expect(reportsTab).not.toContain("{r.estTurnaround}");
     expect(reportsTab).toContain("useErfFileVault");
@@ -779,8 +799,8 @@ describe("official dossier UX guardrails", () => {
     expect(vaultFiles).toContain('export const ERF_FILE_BUCKET = "erf-files"');
     expect(vaultFiles).toContain("migrateLocalWorkspaceAttachmentsToVault");
     expect(vaultFiles).toContain("createSignedUrl");
-    expect(sitePotential).toContain("Guided Investigation / Site Potential");
-    expect(sitePotential).toContain("Confirm the buildable part of the erf");
+    expect(sitePotential).toContain("Step 9 · ");
+    expect(sitePotential).toContain("Check the outline, mark the street sides and review the rules.");
     expect(sitePotential).toContain("VacantLandBuildEnvelope");
     expect(sitePotential).toContain("StreetSideBuildEnvelope");
     expect(sitePotential).toContain("Build envelope accepted");
@@ -924,8 +944,8 @@ describe("official dossier UX guardrails", () => {
     expect(tab).toContain("Fallback Search Tools");
     expect(importer).not.toContain("Property24 example result");
     expect(importer).not.toContain("hardcoded");
-    expect(reportsTab).toContain("One of the most important upgrades");
-    expect(reportsTab).toContain("Buy a Property Report");
+    expect(reportsTab).toContain("Which question do you want to answer?");
+    expect(reportsTab).toContain("Visit {providerLabel(provider)}");
     expect(tab).not.toContain("Scan cached and imported listing candidates");
     expect(tab).not.toContain("Run Area Radar");
     expect(tab).not.toContain("Run Exact Radar");

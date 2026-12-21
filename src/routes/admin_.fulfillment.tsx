@@ -274,7 +274,7 @@ function FounderFulfillmentQueue() {
   return (
     <div className="flex min-h-screen flex-col bg-[#F7FBFF]">
       <TopNav />
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-16 pt-36 sm:px-6">
+      <main className="ee-workspace mx-auto w-full max-w-6xl flex-1 px-4 pb-16 pt-36 sm:px-6">
         {focusedOrderId === undefined ? (
           <p role="status">Resolving investigation link...</p>
         ) : focusedOrderId === "" ? (
@@ -351,7 +351,7 @@ function QueueOverview({
           <h1 className="mt-3 text-2xl font-semibold tracking-tight text-[#0D1B2A] md:text-3xl">
             Investigator Dashboard
           </h1>
-          <p className="mt-1 max-w-3xl text-sm leading-6 text-[#64748B]">
+          <p className="mt-2 max-w-3xl text-base leading-6 text-slate-700">
             Start with the orange UP NEXT card. It tells you which customer investigation needs
             attention and gives one clear action.
           </p>
@@ -668,46 +668,42 @@ function FocusedOrderWorkbench({
     <>
       <header
         aria-label="Selected order identity"
-        className="sticky top-2 z-40 rounded-lg border-2 border-[#0D1B2A] bg-white p-3 shadow-md"
+        className="sticky top-1 z-40 rounded-2xl border border-slate-300 bg-white px-3 py-2 text-[#102638] shadow-md sm:p-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <button
             type="button"
             onClick={onExit}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[#0D1B2A]/10 bg-white px-4 py-2 text-xs font-semibold text-[#0D1B2A]"
+            aria-label="Back to investigation queue"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl text-sm font-semibold text-teal-900 underline underline-offset-4"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Back to investigation queue
+            <ArrowLeft className="size-4" />
+            <span className="sm:hidden">Queue</span>
+            <span className="hidden sm:inline">Back to investigation queue</span>
           </button>
-          <div className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200">
-            <LockKeyhole className="h-4 w-4" /> One customer order selected
+          <span className="hidden items-center gap-2 font-semibold text-emerald-800 sm:inline-flex">
+            <LockKeyhole className="size-4" /> One customer order selected
+          </span>
+          <div className="flex flex-wrap items-center gap-1">
+            <StatusBadge status={status} />
+            <ModeBadge mode={mode} />
+            {legacy && <span className="text-xs font-semibold text-amber-900">Legacy format</span>}
           </div>
         </div>
-
-        <div className="mt-3 flex flex-wrap items-start justify-between gap-5">
+        <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge status={status} />
-              <ModeBadge mode={mode} />
-              {legacy ? (
-                <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-amber-900">
-                  Legacy format
-                </span>
-              ) : null}
-            </div>
-            <h1 className="mt-2 text-base font-semibold text-[#0D1B2A]">{propertyReference}</h1>
-            <p className="mt-1 break-all text-xs text-[#64748B]">{customerEmail}</p>
-            <p className="mt-1 break-all font-mono text-[11px]">Order {order.id}</p>
-            <p className="mt-1 break-all font-mono text-[11px]">
-              Canonical parcel: {order.parcel_id ?? "Not matched"}
-            </p>
+            <h1 className="text-base font-semibold">{propertyReference}</h1>
+            <p className="break-all text-sm text-slate-700">{customerEmail}</p>
           </div>
-          <div className="text-right">
-            <div className="text-lg font-semibold tabular-nums text-[#0D1B2A]">
-              R{(order.price_cents / 100).toFixed(0)}
-            </div>
-            <div className="mt-1 text-[10px] text-[#64748B]">
-              {new Date(order.created_at).toLocaleString("en-ZA")}
-            </div>
+          <span className="shrink-0 font-semibold tabular-nums">
+            R{(order.price_cents / 100).toFixed(0)}
+          </span>
+        </div>
+        <div className="mt-1 break-all font-mono text-xs leading-4 sm:flex sm:flex-wrap sm:gap-x-5 sm:text-sm">
+          <div>Order {order.id}</div>
+          <div>Canonical parcel: {order.parcel_id ?? "Not matched"}</div>
+          <div className="hidden font-sans text-slate-600 sm:block">
+            {new Date(order.created_at).toLocaleString("en-ZA")}
           </div>
         </div>
       </header>
@@ -721,6 +717,9 @@ function FocusedOrderWorkbench({
           <summary className="cursor-pointer text-xs font-semibold">
             Customer request and context
           </summary>
+          <p className="mt-3 text-sm sm:hidden">
+            Ordered {new Date(order.created_at).toLocaleString("en-ZA")}
+          </p>
           <div className="mt-3 grid gap-3 md:grid-cols-2">
             <Info
               label="Customer emphasis"
@@ -927,18 +926,18 @@ function FounderActionGuide({
           : "Delivered. Reopen only when intentionally correcting or replacing this exact report.";
 
   return (
-    <div className="mt-5 rounded-[1.25rem] border border-[#FF6A00]/20 bg-[#FFF7ED] p-4">
+    <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#0D1B2A]">
+          <div className="flex items-center gap-2 text-lg font-semibold text-[#102638]">
             <ListChecks className="h-4 w-4 text-[#FF6A00]" /> Investigation and delivery
           </div>
-          <p className="mt-1 text-xs leading-5 text-[#64748B]">{statusIntro}</p>
+          <p className="mt-2 max-w-2xl text-base leading-6 text-slate-700">{statusIntro}</p>
         </div>
         {propertyHref ? (
           <a
             href={propertyHref}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#0D1B2A]/10 bg-white px-3 py-1.5 text-xs font-semibold text-[#0D1B2A] hover:border-[#FF6A00]/35"
+            className="inline-flex items-center gap-1.5 min-h-12 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-[#102638] hover:border-teal-700"
           >
             <FileSearch2 className="h-3.5 w-3.5 text-[#FF6A00]" /> Open full property investigation{" "}
             <ExternalLink className="h-3 w-3" />
@@ -946,7 +945,7 @@ function FounderActionGuide({
         ) : null}
       </div>
 
-      <div className="mt-3 rounded-xl border border-[#F59E0B]/25 bg-[#fffbeb] px-3 py-2 text-[11px] leading-5 text-[#92400E]">
+      <div className="mt-3 rounded-xl border border-[#F59E0B]/25 bg-[#fffbeb] px-4 py-3 text-sm leading-6 text-[#92400E]">
         <strong>Included property-data-report rule:</strong>{" "}
         {DONE_FOR_YOU_PROPERTY_DATA_REPORT_COPY} If Lightstone or another branded provider is used
         internally, do not attach or redistribute the provider PDF unless the applicable provider or
