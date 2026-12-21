@@ -352,8 +352,9 @@ function QueueOverview({
             Investigator Dashboard
           </h1>
           <p className="mt-2 max-w-3xl text-base leading-6 text-slate-700">
-            Start with the orange UP NEXT card. It tells you which customer investigation needs
-            attention and gives one clear action.
+            {nextOrder
+              ? "Start with the next order below. Match the parcel before opening any documents."
+              : "Find an investigation by its order or property reference below."}
           </p>
         </div>
         {isAdmin && (
@@ -374,7 +375,9 @@ function QueueOverview({
         )}
       </div>
 
-      <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      {!loading ? <NextWorkPanel order={nextOrder} onFocus={onFocus} /> : null}
+
+      <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         <Metric
           label="Waiting to start"
           value={currentOrders.filter((order) => orderStatus(order) === "paid").length}
@@ -390,8 +393,6 @@ function QueueOverview({
         <Metric label="Delivered" value={deliveredCurrent.length} />
         <Metric label="Legacy format" value={legacyOrders.length} />
       </div>
-
-      {!loading ? <NextWorkPanel order={nextOrder} onFocus={onFocus} /> : null}
 
       <QueueSection
         title="Current Done-for-You investigations"
@@ -549,14 +550,12 @@ function NextWorkPanel({
 
   return (
     <div
-      className="mt-6 overflow-hidden rounded-[1.5rem] border-2 border-[#FF6A00]/45 bg-white shadow-soft"
+      className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
       data-up-next-investigation
     >
       <div className="grid lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:items-center">
-        <div className="bg-[#FF6A00] px-5 py-4 text-white lg:self-stretch lg:py-5">
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-white/80">
-            UP NEXT
-          </div>
+        <div className="bg-[#102638] px-5 py-4 text-white lg:self-stretch lg:py-5">
+          <div className="text-xs font-bold uppercase tracking-wider text-teal-200">UP NEXT</div>
           <div className="mt-1 text-lg font-semibold">{orderActionLabel(status)}</div>
         </div>
         <div className="min-w-0 px-5 py-4">
@@ -570,13 +569,13 @@ function NextWorkPanel({
           <div className="mt-1 text-xs text-[#64748B]">
             {status === "failed"
               ? "Reopen this order and continue from the evidence already saved."
-              : "This is the next current-format customer investigation in the queue."}
+              : "Check the order and its saved evidence before making changes."}
           </div>
         </div>
         <button
           type="button"
           onClick={() => onFocus(order.id)}
-          className="mx-5 mb-4 inline-flex min-h-11 items-center justify-center rounded-full bg-[#0D1B2A] px-5 py-2 text-xs font-semibold text-white lg:mx-5 lg:mb-0"
+          className="mx-5 mb-4 inline-flex min-h-12 items-center justify-center rounded-xl bg-teal-800 px-4 py-3 text-base font-semibold text-white lg:mx-5 lg:mb-0"
         >
           {orderActionLabel(status)}
         </button>
@@ -1133,10 +1132,8 @@ function showDeliveryResult(notification: unknown, uploadedPdf = false) {
 
 function Metric({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-2xl border border-[#0D1B2A]/10 bg-white p-4 shadow-soft">
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
-        {label}
-      </div>
+    <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 last:col-span-2 sm:last:col-span-1">
+      <div className="text-sm font-medium text-slate-700">{label}</div>
       <div className="mt-1 text-2xl font-semibold tabular-nums text-[#0D1B2A]">{value}</div>
     </div>
   );

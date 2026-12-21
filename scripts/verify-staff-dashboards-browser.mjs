@@ -276,6 +276,8 @@ try {
     await (await visibleNav(page, width, "Investigator Dashboard")).click();
     await page.getByRole("heading", { name: "Investigator Dashboard", exact: true }).waitFor();
     await page.locator("article").filter({ hasText: A }).waitFor();
+    const firstAction = await page.locator("[data-up-next-investigation] button").boundingBox();
+    assert.ok(firstAction && firstAction.y + firstAction.height <= 800, "Next order action must fit the first screen");
     await screenshot(page, `investigator-${width}.png`);
     assert.equal(await page.getByRole("link", { name: "Users & investigators", exact: true }).count(), 0);
     assert.equal(await page.getByRole("navigation", { name: "Founder Operations" }).count(), 0);
