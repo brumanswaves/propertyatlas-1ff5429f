@@ -122,7 +122,7 @@ describe("Site Potential production-blocker repair", () => {
       "SELECT private.invoke_site_potential_worker(1);",
     );
 
-    expect(migrationNames).toHaveLength(44);
+    expect(migrationNames).toHaveLength(45);
     expect(migrationNames).toEqual([
       ...historicalMigrationNames,
       "20260813090000_make_site_potential_worker_portable.sql",
@@ -142,6 +142,7 @@ describe("Site Potential production-blocker repair", () => {
       "20260912133210_secure_investigator_onboarding.sql",
       "20260913161422_founder_account_access.sql",
       "20261222073800_protect_unfinished_investigation_reports.sql",
+      "20261222185000_bind_easy_erf_hosted_checkout.sql",
     ]);
   });
 
