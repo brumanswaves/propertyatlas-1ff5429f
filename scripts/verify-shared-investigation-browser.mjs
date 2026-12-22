@@ -138,8 +138,11 @@ async function open(actor, mobile = false, seedSession = true) {
     }
     // Public map-provider evidence is synthetic; Auth, private REST and Storage
     // still reach the actual isolated services without mocked permission checks.
-    if (url.origin === gatewayUrl && url.pathname === "/functions/v1/arcgis-public-proxy") {
-      const { layer } = route.request().postDataJSON() ?? {};
+    const fixtureSearch = route.request().method() === "GET" &&
+      url.origin + url.pathname === "https://services6.arcgis.com/HrQQGPZkIr5BuMyY/arcgis/rest/services/Kouga_SG_Properties/FeatureServer/32/query" &&
+      url.searchParams.get("where") === `ID='${fixtureLpi}'` && url.searchParams.get("f") === "geojson";
+    if (fixtureSearch || (url.origin === gatewayUrl && url.pathname === "/functions/v1/arcgis-public-proxy")) {
+      const { layer } = fixtureSearch ? { layer: "csg-parcels" } : route.request().postDataJSON() ?? {};
       return route.fulfill({ json: { type: "FeatureCollection", features: layer === "csg-parcels" ? [{
         type: "Feature", properties: { ID: fixtureLpi, PARCEL_NO: "42", PORTION: "0", GEOM_AREA: 600,
           MAJ_REGION: "Fixture town", MIN_REGION: "Synthetic locality", MUNICIPALITY: "Kouga Local Municipality", PROVINCE: "Eastern Cape" },
@@ -155,6 +158,13 @@ async function open(actor, mobile = false, seedSession = true) {
 }
 async function verifyCustomerEntry() {
   const page = await open("a");
+  const checkoutAttempts = [];
+  page.context().on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/easy-erf-r999-checkout") || /(^|\.)stripe\.com$/.test(url.hostname)) {
+      checkoutAttempts.push(url.hostname + url.pathname);
+    }
+  });
   await page.goto(appUrl);
   await page.getByRole("link", { name: "Do it for me · R999", exact: true }).click();
   await page.waitForURL("**/pricing");
@@ -164,29 +174,46 @@ async function verifyCustomerEntry() {
   await page.getByRole("button", { name: "Sign out", exact: true }).waitFor();
   await page.getByRole("button", { name: "Investigate it myself", exact: true }).click();
   await page.getByRole("button", { name: /^Erf Search/ }).click();
+  await page.getByText("Portion number or official code", { exact: true }).click();
   await page.getByPlaceholder("LPI or parcel key", { exact: true }).fill(fixtureLpi);
-  await page.getByRole("button", { name: "Search official parcel identity", exact: true }).click();
+  await page.getByRole("button", { name: "Find erf", exact: true }).click();
   await page.getByRole("button", { name: /^Open Erf 42/ }).click();
   await page.getByText("Property first read", { exact: true }).waitFor();
   // Overview intentionally repeats the CTA below its facts. Use its first,
   // primary entry action rather than ambiguously matching both controls.
   await page.getByRole("button", { name: "Continue investigation", exact: true }).first().click();
   await page.getByRole("button", { name: "Open full research workspace", exact: true }).click();
+  const before = await rpc("a", "read_customer_investigation", { p_parcel_id: parcelA });
+  assert.equal(before.parcelId, parcelA);
+  // With paid orders closed, the offer must leave this plot in place and
+  // open only public pricing information, without sending the plot identity.
+  const originalUrl = page.url();
+  const offer = page.locator('[data-done-for-you-placement="before-primary-work"] [data-done-for-you-prominent]');
+  await offer.getByText("Paid orders are closed. You can still investigate for free.", { exact: true }).waitFor();
+  assert.equal(await offer.locator("details, summary").count(), 0);
+  assert.equal(await page.locator("[data-done-for-you-top]").count(), 0);
+  await offer.screenshot({ path: resolve(artifacts, "customer-prominent-paid-handoff.png") });
+  const pricing = offer.getByRole("link", { name: "What the R999 human review covers", exact: true });
+  assert.equal(await pricing.getAttribute("href"), "/pricing");
+  assert.equal(await pricing.getAttribute("target"), "_blank");
+  const [info] = await Promise.all([page.waitForEvent("popup"), pricing.click()]);
+  try {
+    await info.getByText("Paid orders are closed. Free property research is available.", { exact: true }).waitFor();
+    assert.equal(info.url(), appUrl + "/pricing");
+    assert.equal(await info.locator('a[href*="stripe.com"]').count(), 0);
+  } finally {
+    await info.close();
+  }
+  assert.equal(page.url(), originalUrl);
+  assert.deepEqual(checkoutAttempts, []);
   await page.getByRole("button", { name: "Report", exact: true }).click();
   await page.getByText("Self-service investigation · Not human reviewed.", { exact: true }).waitFor();
   await page.screenshot({ path: resolve(artifacts, "customer-self-service-desktop.png"), fullPage: true });
   await page.getByText("Self-service investigation · Not human reviewed.", { exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(artifacts, "customer-self-service-viewport.png") });
-  const before = await rpc("a", "read_customer_investigation", { p_parcel_id: parcelA });
-  // Exercise the prominent Workbench handoff, not the standalone report offer.
-  const offer = page.locator("[data-done-for-you-top]");
-  await offer.waitFor();
-  assert.equal(await offer.locator("details, summary").count(), 0);
-  await offer.screenshot({ path: resolve(artifacts, "customer-prominent-paid-handoff.png") });
-  await offer.getByRole("link", { name: "Investigate it for me · R999", exact: true }).click();
-  await page.waitForURL("**/pricing?**");
-  assert.equal(new URL(page.url()).searchParams.get("parcelId"), parcelA);
+  assert.deepEqual(checkoutAttempts, []);
   const after = await rpc("a", "read_customer_investigation", { p_parcel_id: parcelA });
+  assert.equal(after.parcelId, parcelA);
   for (const key of ["strategyWorkspace", "savedMarketEvidence", "buildEnvelopeInputs", "investigationWork"]) {
     const expected = structuredClone(before.userData[key]);
     const actual = structuredClone(after.userData[key]);
@@ -200,7 +227,7 @@ async function verifyCustomerEntry() {
   }
   assert.equal(after.assets.length, before.assets.length);
   assert.equal(must(await clients.a.from("saved_properties").select("user_data").eq("parcel_id", parcelA).single()).user_data.privateNote, "CUSTOMER_A_PRIVATE_NOTE");
-  results.push("Both map choices reached the existing flows; free self-service common report rendered; paid handoff preserved the customer's saved investigation without checkout or a new order");
+  results.push("Both map choices reached the existing flows; free self-service common report rendered; closed pricing opened separately and preserved the customer's saved investigation without checkout");
 }
 async function saveCheck(page) {
   await page.getByText("Record checks, unavailable evidence and limitations", { exact: true }).click();
@@ -236,14 +263,20 @@ function syntheticPdf() {
   return Buffer.from(pdf);
 }
 async function gatherSections(page) {
-  await page.getByLabel("I have permission to process this document with the existing AI document reader.", { exact: true }).check();
-  await page.getByLabel("The document license permits sharing the original with this customer.", { exact: true }).check();
+  const processNext = page.getByLabel("I have permission to process this document with the existing AI document reader.", { exact: true });
+  const shareNext = page.getByLabel("The document license permits sharing the original with this customer.", { exact: true });
   for (const [category, name, accept] of [["sg_diagram", /Add SG diagram/, "image"], ["paid_report", /Check title/, ".pdf,application/pdf"]]) {
     await step(page, name);
+    // A grant belongs to one synthetic upload only. The title original stays private.
+    await processNext.waitFor();
+    await shareNext.waitFor();
+    assert.equal(await processNext.isChecked(), false);
+    assert.equal(await shareNext.isChecked(), false);
+    await processNext.check();
+    if (category === "sg_diagram") await shareNext.check();
+    assert.equal(await shareNext.isChecked(), category === "sg_diagram");
     if (category === "paid_report") {
       assert.equal(await page.getByText("Included evidence, no second customer charge", { exact: true }).count(), 1);
-      // The provider original is licensed for worker review, not customer redistribution.
-      await page.getByLabel("The document license permits sharing the original with this customer.", { exact: true }).uncheck();
     }
     const input = category === "sg_diagram" ? page.locator('input[type="file"]').first() : page.locator(`input[type="file"][accept="${accept}"]`);
     const file = { name: `SYNTHETIC-${category}.pdf`, mimeType: "application/pdf", buffer: syntheticPdf() };
@@ -294,12 +327,17 @@ async function gatherSections(page) {
     const asset = scope.assets.find((a) => a.asset_category === category);
     assert.equal(asset.metadata.identityBinding, "user_confirmed"); assert.equal(asset.user_id, ids.a);
     assert.equal(asset.metadata.aiProcessingAllowed, true);
+    assert.equal(asset.metadata.redistributionAllowed, category === "sg_diagram");
+    assert.equal(await processNext.isChecked(), false);
+    assert.equal(await shareNext.isChecked(), false);
     const bytes = must(await adminClient.storage.from("erf-files").download(asset.storage_path));
     assert.equal(createHash("sha256").update(Buffer.from(await bytes.arrayBuffer())).digest("hex"), asset.checksum_sha256);
   }
   await step(page, /Confirm zoning/);
-  await page.getByRole("button", { name: /^(Choose zoning|Change zoning)$/ }).click();
-  await savedAction(page, () => page.getByRole("radio", { name: /^RES1 / }).click());
+  const residential = page.getByRole("radiogroup", { name: "Working zoning for this erf", exact: true })
+    .getByRole("radio", { name: /^RES1 / });
+  await savedAction(page, () => residential.click());
+  assert.equal(await residential.getAttribute("aria-checked"), "true");
   await savedAction(page, () => page.getByRole("button", { name: "Use this zoning and continue", exact: true }).click());
   const zoningSaved = await rpc("a", "read_customer_investigation", { p_parcel_id: parcelA });
   assert.equal(zoningSaved.userData.easyErfInvestigation.planning.userConfirmedZoneCode, "RES1");
