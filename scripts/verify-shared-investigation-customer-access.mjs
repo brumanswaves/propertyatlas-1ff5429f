@@ -131,6 +131,19 @@ export function customerResponseControl() {
         release: () => { if (pending === held) pending = undefined; release(); } };
     },
     async response({ url, method, body, status, bytes, requestId }) {
+      if (url.pathname === "/rest/v1/rpc/list_my_investigation_status" && method === "POST") {
+        assert.deepEqual(JSON.parse(body.toString()), {});
+        if (status === 200) {
+          const items = JSON.parse(bytes.toString());
+          assert(Array.isArray(items));
+          for (const item of items) {
+            assert(!("review_content" in item || "review_context" in item || "pdf_storage_path" in item));
+            assert(!("customerEmail" in item.payload || "stripeCheckoutSessionId" in item.payload));
+            ledger.push({ path:url.pathname, method, status, actorId:item.user_id, orderId:item.id });
+          }
+        }
+        return;
+      }
       const isOrders = url.pathname === "/rest/v1/report_orders" && method === "GET";
       const isReview = url.pathname === "/rest/v1/rpc/read_investigation_review" && method === "POST";
       if (!isOrders && !isReview) return;
@@ -200,7 +213,7 @@ export async function verifyCustomerAccess({ open, appUrl, gatewayUrl, anon, cre
     await page.goto(`${appUrl}/orders`);
     await page.getByText("Loading investigation status…", { exact: true }).waitFor({ state: "hidden" });
     await page.getByText(new RegExp(`Order reference ${reference(actor === "a" ? orderA : orderB)}`)).first().waitFor();
-    assert(evidence.slice(start).some(entry => entry.path === "/rest/v1/report_orders" && entry.actorId === ids[actor] && entry.status === 200));
+    assert(evidence.slice(start).some(entry => entry.path === "/rest/v1/rpc/list_my_investigation_status" && entry.actorId === ids[actor] && entry.orderId === (actor === "a" ? orderA : orderB) && entry.status === 200));
     assert(!(await page.locator("body").innerText()).includes(reference(actor === "a" ? orderB : orderA)));
   };
 
@@ -255,6 +268,8 @@ export async function verifyCustomerAccess({ open, appUrl, gatewayUrl, anon, cre
   const anonymous = createClient(gatewayUrl, anon, options);
   const anonReview = await anonymous.rpc("read_investigation_review", { p_order_id: orderA, p_version_id: approved.id });
   assert.equal(anonReview.status, 401); assert.equal(anonReview.error?.code, "42501"); assert.equal(anonReview.data, null);
+  const anonStatus = await anonymous.rpc("list_my_investigation_status",{});
+  assert.equal(anonStatus.status,401); assert.equal(anonStatus.error?.code,"42501"); assert.equal(anonStatus.data,null);
   const anonOrders = await anonymous.from("report_orders").select("id,user_id").eq("id", orderA);
   // Default local REST SELECT grants exist, but the authenticated-only RLS
   // policy gives anon no rows. RPC EXECUTE is explicitly revoked from anon.
@@ -375,6 +390,11 @@ export async function verifyCustomerAccess({ open, appUrl, gatewayUrl, anon, cre
   const approvalB = await reviewRequest("admin", { action: "human_approve", orderId: orderB, content: contentB });
   assert.equal(approvalB.status, 200, JSON.stringify(approvalB.body));
   assert.equal(approvalB.body.approved, true); assert.equal(approvalB.body.delivered, false);
+  const privateDraft = await clients.b.from("report_orders").select("id,review_content").eq("id",orderB);
+  assert.equal(privateDraft.error,null); assert.deepEqual(privateDraft.data,[]);
+  const ownStatus = must(await clients.b.rpc("list_my_investigation_status",{}));
+  assert(ownStatus.some(item=>item.id===orderB && item.status_enum==="fulfilling"));
+  assert(ownStatus.every(item=>item.user_id===ids.b && !("review_content" in item)));
   const deliveryB = must(await clients.admin.functions.invoke("easy-erf-founder-fulfillment", { body: { orderId: orderB, action: "mark_ready" } }));
   assert.equal(deliveryB.ok, true); assert.equal(deliveryB.notification.receipt.providerMessageId, "isolated-provider-receipt");
   const deliveredB = await rpc("b", "read_investigation_review", { p_order_id: orderB, p_version_id: approvalB.body.versionId });

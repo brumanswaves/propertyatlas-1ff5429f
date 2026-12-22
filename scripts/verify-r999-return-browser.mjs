@@ -5,23 +5,23 @@ import { resolve } from "node:path";
 import assert from "node:assert/strict";
 const { chromium } = await import(process.env.EASY_ERF_PLAYWRIGHT_MODULE || "playwright");
 const out = resolve(process.env.EASY_ERF_BROWSER_ARTIFACTS || "artifacts/r999-offline");
-const { paid, ready, version } = JSON.parse(
+const { paid, awaitingDelivery, readySummary, ready, version } = JSON.parse(
   readFileSync(resolve(out, "synthetic-orders.json"), "utf8"),
 );
 const base = process.env.EASY_ERF_BROWSER_BASE_URL || "http://127.0.0.1:4173";
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
 assert.equal(paid.user_id, "22222222-2222-4222-8222-222222222222");
-assert.equal(paid.payload.stripeCheckoutSessionId, "cs_test_isolated_journey");
+assert.equal(ready.payload.stripeCheckoutSessionId, "cs_test_isolated_journey");
 assert.equal(ready.id, paid.id);
 assert.equal(ready.review_content.combinedReviewVersionId, version.id);
 const oldId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const oldRef = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const old = {
-  ...ready,
+  ...readySummary,
   id: oldId,
   review_request_id: oldRef,
   payload: {
-    ...ready.payload,
+    ...readySummary.payload,
     clientReferenceId: oldRef,
     propertyReference: "Previous order for this plot",
   },
@@ -99,6 +99,16 @@ try {
           rpcCalls++;
           return json(version);
         }
+        if (url.pathname === "/rest/v1/rpc/list_my_investigation_status") {
+          assert.equal(req.method(), "POST");
+          assert.deepEqual(req.postDataJSON(), {});
+          listReads++;
+          assert.doesNotMatch(
+            JSON.stringify(rows),
+            /review_content|review_context|pdf_storage_path|customerEmail|customerNotification|stripeCheckoutSessionId/,
+          );
+          return json(rows);
+        }
         assert.equal(req.method(), "GET");
         if (url.pathname.startsWith("/auth/v1/")) return json(buyer);
         if (url.pathname === "/rest/v1/report_orders") {
@@ -106,23 +116,8 @@ try {
           assert.equal(q.get("provider"), "eq.stripe");
           const cols = q.get("select").split(",");
           assert.ok(!cols.includes("*"));
-          if (q.has("id")) {
-            assert.equal(q.get("id"), "eq." + ready.id);
-            return json([ready]);
-          }
-          listReads++;
-          for (const field of ["review_content", "review_context", "payload", "pdf_storage_path"])
-            assert.ok(!cols.includes(field));
-          return json(
-            rows.map((row) =>
-              Object.fromEntries(
-                cols.map((field) => {
-                  const alias = field.match(/^(\w+):payload->>?(\w+)$/);
-                  return alias ? [alias[1], row.payload[alias[2]]] : [field, row[field] ?? null];
-                }),
-              ),
-            ),
-          );
+          assert.deepEqual(q.getAll("id"), ["eq." + ready.id]);
+          return json([ready]);
         }
         if (url.pathname.startsWith("/rest/v1/"))
           return json(url.pathname.endsWith("/user_roles") ? { role: "admin" } : []);
@@ -210,7 +205,17 @@ try {
       await how.click();
       await screenshot("matched");
       pass("delayed payment refresh matches exact order and distinguishes test mode");
-      await reload([old, ready]);
+      await reload([old, awaitingDelivery]);
+      await status.getByText("Your investigation is underway.").waitFor();
+      assert.equal(
+        await page.getByRole("button", { name: "Open this report", exact: true }).count(),
+        0,
+      );
+      assert.ok(
+        !(await page.locator("body").innerText()).includes(version.edited_brief.bottomLine),
+      );
+      pass("approved but undelivered work only shows progress");
+      await reload([old, readySummary]);
       assert.equal(rpcCalls, 0);
       await screenshot("ready");
       await page.getByRole("button", { name: "Open this report", exact: true }).click();

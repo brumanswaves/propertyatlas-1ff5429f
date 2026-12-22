@@ -16,6 +16,7 @@ import { CustomerWorkspaceShell } from "@/components/account/CustomerWorkspaceSh
 import { HumanReviewedReport } from "@/components/humanReview/HumanReviewedReport";
 import { DeliveredInvestigationReport } from "@/components/humanReview/DeliveredInvestigationReport";
 import { supabase } from "@/integrations/supabase/client";
+import { investigationClient } from "@/lib/investigation/investigationClient";
 import { matchesCheckout, readCheckout } from "@/lib/humanReview/checkoutReturn";
 import { useAuth } from "@/lib/auth/useAuth";
 import {
@@ -124,10 +125,28 @@ function CustomerOrdersPage() {
         return;
       }
       try {
-        const table = supabase.from("report_orders");
         let rows: ReportOrder[];
-        if (selectedReportId !== null) {
-          let query = table.select("id,user_id,parcel_id,review_request_id,report_type,status,status_enum,payload,price_cents,pdf_storage_path,failure_reason,created_at,completed_at,review_focus,intended_use,review_context,review_content")
+        if (selectedReportId === null) {
+          // Status comes from the current session. Drafts, receipts and PDF paths stay private.
+          const { data, error } = await investigationClient
+            .rpc("list_my_investigation_status", {})
+            .abortSignal(request.signal);
+          if (request.signal.aborted) return;
+          if (error) throw error;
+          if (!Array.isArray(data)) throw new Error("Order list unavailable");
+          rows = data.map((entry) => {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+                typeof entry.id !== "string" || entry.user_id !== userId ||
+                "review_content" in entry || "pdf_storage_path" in entry || "review_context" in entry) {
+              throw new Error("Unexpected order summary");
+            }
+            return {
+              ...entry, pdf_storage_path: null, failure_reason: null, review_context: null, review_content: null,
+            } as ReportOrder;
+          });
+        } else {
+          let query = supabase.from("report_orders")
+            .select("id,user_id,parcel_id,review_request_id,report_type,status,status_enum,payload,price_cents,pdf_storage_path,failure_reason,created_at,completed_at,review_focus,intended_use,review_context,review_content")
             .eq("user_id", userId)
             .eq("provider", "stripe");
           if (selectedReportId !== null) query = query.eq("id", selectedReportId);
@@ -135,19 +154,6 @@ function CustomerOrdersPage() {
           if (request.signal.aborted) return;
           if (error) throw error;
           rows = data as ReportOrder[];
-        } else {
-          // List summaries do not need any report body, receipt, file path or private note.
-          const { data, error } = await table.select("id,user_id,parcel_id,review_request_id,report_type,status,status_enum,price_cents,created_at,completed_at,review_focus,intended_use,propertyReference:payload->>propertyReference,clientReferenceId:payload->>clientReferenceId,orderKind:payload->>orderKind,livemode:payload->livemode,currency:payload->>currency,paymentStatus:payload->>paymentStatus")
-            .eq("user_id", userId)
-            .eq("provider", "stripe")
-            .order("created_at", { ascending: false })
-            .abortSignal(request.signal);
-          if (request.signal.aborted) return;
-          if (error) throw error;
-          rows = data.map(({ propertyReference, clientReferenceId, orderKind, livemode, currency, paymentStatus, ...summary }) => ({
-            ...summary, pdf_storage_path: null, failure_reason: null, review_context: null, review_content: null,
-            payload: { propertyReference, clientReferenceId, orderKind, livemode, currency, paymentStatus },
-          })) as ReportOrder[];
         }
         if (rows.some((row) => row.user_id !== userId
           || (selectedReportId !== null && row.id.toLowerCase() !== selectedReportId))
@@ -234,7 +240,7 @@ function CustomerOrdersPage() {
               <OpenedReport report={selectedReport} onClose={() => selectReport(null)} />
             ) : (
               <div role="alert" className="rounded-2xl border border-[#0D1B2A]/10 bg-white p-6 text-sm text-[#64748B]">
-                This exact report is not available to this account, is not yet finished, or could not be loaded. No other report was opened.
+                <p>This exact report is not available to this account, is not yet finished, or could not be loaded. No other report was opened.</p>
                 <button type="button" className="mt-3 block min-h-11 rounded-xl border px-4 font-semibold text-slate-900" onClick={() => selectReport(null)}>
                   Back to reports
                 </button>
@@ -382,7 +388,7 @@ function OrderSection({ title, orders }: { title: string; orders: ReportOrder[] 
       <h3 className="mb-3 text-sm font-semibold text-[#0D1B2A]">{title}</h3>
       {orders.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[#0D1B2A]/15 bg-white p-4 text-xs text-[#64748B]">
-          No {title.toLowerCase()} yet.
+          {title === "In progress" ? "No investigations in progress." : "No finished reports yet."}
         </div>
       ) : (
         <div className="space-y-4">

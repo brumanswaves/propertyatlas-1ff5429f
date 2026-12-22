@@ -54,6 +54,9 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
       "create role authenticator; alter table auth.users add column if not exists banned_until timestamptz;",
     );
     await db.exec(sql("supabase/migrations/20260913161422_founder_account_access.sql"));
+    await db.exec(
+      sql("supabase/migrations/20261222073800_protect_unfinished_investigation_reports.sql"),
+    );
     const { createEmptyErfWorkspaceState } = await vite.ssrLoadModule(
       "/src/lib/workbench/erfWorkspaceState.ts",
     );
@@ -197,8 +200,26 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
         "select id, user_id, parcel_id, review_request_id, status_enum, status, report_type, price_cents, payload, review_content, review_focus, review_context, intended_use, created_at, completed_at, provider from public.report_orders where provider_order_ref=$1",
         [event.id],
       );
+    const statusRows = async () =>
+      (await query("select public.list_my_investigation_status() as item")).map((row) => row.item);
+    const summaries = async () => {
+      const list = await statusRows();
+      assert.ok(list.every((row) => row.user_id === customer));
+      assert.doesNotMatch(
+        JSON.stringify(list),
+        /review_content|review_context|pdf_storage_path|customerNotification|customerEmail|stripeEventId|stripeCheckoutSessionId|Synthetic reviewer/,
+      );
+      return list.filter((row) => row.id === order);
+    };
+    const paidSummary = (await summaries())[0];
     const paid = await getOrder();
     assert.equal(paid.length, 1);
+    assert.ok(
+      matchesCheckout(
+        { owner: customer, request, parcel, mode: "test", started: Date.now() },
+        paidSummary,
+      ),
+    );
     assert.ok(
       matchesCheckout(
         { owner: customer, request, parcel, mode: "test", started: Date.now() },
@@ -211,6 +232,7 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
     );
     await actor(other);
     assert.equal((await getOrder()).length, 0);
+    assert.ok((await statusRows()).every((row) => row.user_id === other && row.id !== order));
     const transition = async (action) => {
       await asService();
       await query("select * from public.transition_easy_erf_report_order($1,$2,$3,null,null)", [
@@ -303,6 +325,34 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
       ).result;
     };
     assert.equal(await reopen(customer), null);
+    assert.deepEqual(
+      await getOrder(),
+      [],
+      "An approved but undelivered review must not reach the buyer via the order",
+    );
+    const awaitingDelivery = (await summaries())[0];
+    assert.equal(awaitingDelivery.status_enum, "fulfilling");
+    await actor(founder);
+    assert.equal((await getOrder())[0].review_content.bottomLine, content.bottomLine);
+    assert.ok(
+      (await query("select id from public.list_easy_erf_founder_queue()")).some(
+        (row) => row.id === order,
+      ),
+    );
+    assert.ok(!(await statusRows()).some((row) => row.id === order));
+    await actor(null);
+    await query("update auth.users set banned_until=now()+interval '10 minutes' where id=$1", [
+      customer,
+    ]);
+    await actor(customer);
+    assert.deepEqual(await statusRows(), []);
+    await actor(null);
+    await query("update auth.users set banned_until=null where id=$1", [customer]);
+    await db.exec("set role anon");
+    await assert.rejects(statusRows, (e) => e.code === "42501");
+    pass(
+      "Customer has status only before delivery. Staff review remains available. Other accounts, signed out and suspension protected",
+    );
     pass(
       "Missing work and stale review blocked, human-only approval saved, pre-delivery access denied",
     );
@@ -340,11 +390,20 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
     assert.equal(again.id, version);
     assert.equal((await getOrder())[0].review_content.customerNotification.status, "sent");
     pass("Simulated notification receipt recorded against delivered version and report reopened");
+    const ready = (await getOrder())[0];
+    const readySummary = (await summaries())[0];
+    assert.equal(readySummary.status_enum, "complete");
+    await transition("reopen_review");
+    await actor(customer);
+    assert.deepEqual(await getOrder(), []);
+    assert.equal((await summaries())[0].status_enum, "fulfilling");
+    assert.equal((await reopen(customer)).id, version);
+    pass("Reopening staff work withholds the working copy and preserves the prior frozen delivery");
     const output = resolve(process.env.EASY_ERF_BROWSER_ARTIFACTS || "artifacts/r999-offline");
     mkdirSync(output, { recursive: true });
     writeFileSync(
       resolve(output, "synthetic-orders.json"),
-      JSON.stringify({ paid: paid[0], ready: (await getOrder())[0], version: again }),
+      JSON.stringify({ paid: paidSummary, awaitingDelivery, readySummary, ready, version: again }),
     );
     writeFileSync(
       resolve(output, "journey.json"),

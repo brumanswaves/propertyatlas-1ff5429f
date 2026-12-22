@@ -33,6 +33,7 @@ type InvestigationDatabase = Omit<Database, "public"> & {
         p_expected_brief_revision: number;
         p_brief: Json;
       }>;
+      list_my_investigation_status: { Args: Record<string, never>; Returns: Json[] };
       list_assigned_investigation_queue: Rpc<Record<string, never>>;
       read_assigned_investigation_header: Rpc<{ p_order_id: string }>;
       assign_order_investigator: Rpc<{
