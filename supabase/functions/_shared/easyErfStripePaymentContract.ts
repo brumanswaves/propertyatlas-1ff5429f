@@ -3,11 +3,29 @@ export const EASY_ERF_R999_CURRENCY = "zar";
 export const EASY_ERF_PROPERTY_REFERENCE_FIELD_KEY = "property_reference";
 export const EASY_ERF_INVESTIGATION_REQUEST_FIELD_KEY = "investigation_request";
 
+// Stripe supplies an opaque fragment. Only the two observed hosted paths may
+// precede it, with the exact session returned by Stripe and no query string.
+export function isLiveHostedCheckoutUrl(href: unknown, sessionId: unknown): href is string {
+  if (
+    typeof href !== "string" ||
+    typeof sessionId !== "string" ||
+    !/^cs_live_[A-Za-z0-9]+$/.test(sessionId)
+  ) {
+    return false;
+  }
+  const [page] = href.split("#", 1);
+  return (
+    page === "https://checkout.stripe.com/c/pay/" + sessionId ||
+    page === "https://checkout.stripe.com/g/pay/" + sessionId
+  );
+}
+
 // Same narrow map identifiers on both sides of a new checkout. A syntactically
 // valid key is not proof of ownership, title or a match to a saved file.
 export function checkoutParcelNumbers(id: string) {
-  const match = /^csg:lpi:[a-z]\d{7}(\d{8})(\d{5})$/i.exec(id)
-    ?? /^csg:parcel-key:e\d{3}[a-z]\d{7}(\d{8})\d{6}$/i.exec(id);
+  const match =
+    /^csg:lpi:[a-z]\d{7}(\d{8})(\d{5})$/i.exec(id) ??
+    /^csg:parcel-key:e\d{3}[a-z]\d{7}(\d{8})\d{6}$/i.exec(id);
   if (!match || Number(match[1]) === 0) return null;
   return { erf: Number(match[1]), portion: match[2] === undefined ? null : Number(match[2]) };
 }
@@ -120,9 +138,7 @@ export function parseCanonicalParcelId(propertyReference: string): string | null
 }
 
 export function parseStandaloneErfNumber(propertyReference: string): string | null {
-  const match = /^(?:erf[\s:#-]*)?(\d{1,10})(?:\s*\/\s*0)?$/i.exec(
-    propertyReference.trim(),
-  );
+  const match = /^(?:erf[\s:#-]*)?(\d{1,10})(?:\s*\/\s*0)?$/i.exec(propertyReference.trim());
   if (!match) return null;
 
   return match[1].replace(/^0+(?=\d)/, "");
@@ -197,10 +213,7 @@ export function validateEasyErfCheckoutSession(
   // Legacy Payment Links may still include these custom fields. New Human
   // Review checkouts keep property and review questions inside Easy Erf.
   const propertyReference = customTextField(session, EASY_ERF_PROPERTY_REFERENCE_FIELD_KEY);
-  const investigationRequest = customTextField(
-    session,
-    EASY_ERF_INVESTIGATION_REQUEST_FIELD_KEY,
-  );
+  const investigationRequest = customTextField(session, EASY_ERF_INVESTIGATION_REQUEST_FIELD_KEY);
 
   return {
     ok: true,

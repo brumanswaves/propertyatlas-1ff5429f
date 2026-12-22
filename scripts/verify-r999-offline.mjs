@@ -663,6 +663,18 @@ await check("racing submissions yield only one checkout URL and no reissue", asy
   assert.equal((await checkout(inquiry)).body.available, false);
   assert.equal((await checkout()).status, 403);
 });
+await check("the g/pay hosted page is bound once and returned with its fragment intact", async () => {
+  preparePilot();
+  const url = "https://checkout.stripe.com/g/pay/cs_live_isolatedJourney#fixture";
+  state.sessionOverrides = { url };
+  const result = await checkout();
+  assert.equal(result.status, 200);
+  assert.equal(result.body.sessionId, "cs_live_isolatedJourney");
+  assert.equal(result.body.url, url);
+  assert.deepEqual(state.expired, []);
+  assert.equal((await checkout()).status, 403);
+  assert.equal(state.minted.length, 1);
+});
 await check(
   "no unsafe or unbound URL leaves the server and any owned open session is expired",
   async () => {
@@ -681,6 +693,16 @@ await check(
       { payment_status: "paid" },
       { success_url: "https://example.invalid" },
       { url: "https://checkout.stripe.com/c/pay/cs_live_other" },
+      { url: "https://checkout.stripe.com/g/pay/cs_live_other" },
+      { url: "https://checkout.stripe.com/g/pay/cs_test_isolatedJourney" },
+      { url: "https://checkout.stripe.com/g/pay/cs_live_isolatedJourney?unexpected=1" },
+      { url: "https://checkout.stripe.com/g/pay/cs_live_isolatedJourney/extra" },
+      { url: "https://checkout.stripe.com/other/../g/pay/cs_live_isolatedJourney" },
+      { url: "https://user@checkout.stripe.com/g/pay/cs_live_isolatedJourney" },
+      { url: "https://checkout.stripe.com:444/g/pay/cs_live_isolatedJourney" },
+      { url: null },
+      { url: "https://checkout.stripe.com/x/pay/cs_live_isolatedJourney" },
+      { url: "https://checkout.stripe.com.example.invalid/g/pay/cs_live_isolatedJourney" },
       { url: "https://checkout.stripe.com.example.invalid/c/pay/cs_live_isolatedJourney" },
     ]) {
       reset();

@@ -75,6 +75,41 @@ describe("Checkout return from the current browser tab", () => {
       expect(matchesCheckout(ref, { ...row, payload: { ...payload, ...change } })).toBe(false);
     }
   });
+  it.each(["c", "g"])("accepts the matching live /%s/pay/ page without storing it", (path) => {
+    const id = "cs_live_fixture";
+    const page = new URL(`https://checkout.stripe.com/${path}/pay/${id}#opaque`);
+    rememberCheckout("buyer", parcel, "live", request, page, id);
+    expect(readCheckout("buyer")).toMatchObject({ request, parcel, mode: "live" });
+    expect(value).not.toContain(id);
+    expect(value).not.toContain("opaque");
+  });
+  it("rejects other pages, modes and session IDs before remembering a checkout", () => {
+    const id = "cs_live_fixture";
+    const page = "https://checkout.stripe.com/g/pay/" + id;
+    for (const href of [
+      page + "2",
+      page + "?extra=1",
+      page + "/extra",
+      page.replace("/g/", "/x/"),
+      page.replace("https:", "http:"),
+      page.replace("checkout.", "user@checkout."),
+      page.replace(".com", ".com:4433"),
+      page.replace(".com", ".com.example.invalid"),
+    ]) {
+      expect(() => rememberCheckout("buyer", parcel, "live", request, new URL(href), id)).toThrow(
+        /match/,
+      );
+    }
+    const testId = "cs_test_fixture";
+    const testPage = new URL(page.replace(id, testId));
+    expect(() => rememberCheckout("buyer", parcel, "live", request, testPage, testId)).toThrow(
+      /match/,
+    );
+    expect(() => rememberCheckout("buyer", parcel, "test", request, new URL(page), id)).toThrow(
+      /match/,
+    );
+    expect(value).toBeNull();
+  });
   it("drops hints on account changes, malformed storage and expiry", () => {
     vi.useFakeTimers();
     remember();

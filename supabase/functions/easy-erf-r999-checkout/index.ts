@@ -15,6 +15,7 @@ import {
 import {
   checkoutParcelNumbers,
   isConfirmedParcelId,
+  isLiveHostedCheckoutUrl,
   parseAcceptedPaymentLinkIds,
 } from "../_shared/easyErfStripePaymentContract.ts";
 
@@ -350,7 +351,6 @@ Deno.serve(async (request: Request) => {
       );
 
       const session = created;
-      const url = new URL(session.url ?? "");
       if (
         session.object !== "checkout.session" ||
         session.status !== "open" ||
@@ -358,7 +358,7 @@ Deno.serve(async (request: Request) => {
         session.livemode !== true ||
         session.payment_link !== null ||
         session.payment_status !== "unpaid" ||
-        !/^cs_live_[A-Za-z0-9]+$/.test(session.id) ||
+        !isLiveHostedCheckoutUrl(session.url, session.id) ||
         session.client_reference_id !== requestRow.id ||
         session.metadata?.offer !== hostedOffer ||
         session.metadata?.price !== pilot.priceId ||
@@ -376,11 +376,6 @@ Deno.serve(async (request: Request) => {
         session.success_url !== EASY_ERF_R999_RETURN_URL ||
         session.expires_at !== expires ||
         !withinPilot(pilot, session.created * 1000) ||
-        url.origin !== "https://checkout.stripe.com" ||
-        url.username ||
-        url.password ||
-        url.pathname !== "/c/pay/" + session.id ||
-        url.search ||
         !withinPilot(pilot, Date.now())
       ) {
         throw new Error("Invalid Stripe handoff");
@@ -405,7 +400,7 @@ Deno.serve(async (request: Request) => {
       return json({
         ok: true,
         mode: checkoutMode,
-        url: url.href,
+        url: session.url,
         sessionId: session.id,
         reviewRequestId: requestRow.id,
       });

@@ -1,4 +1,7 @@
-import { isConfirmedParcelId } from "../../../supabase/functions/_shared/easyErfStripePaymentContract";
+import {
+  isConfirmedParcelId,
+  isLiveHostedCheckoutUrl,
+} from "../../../supabase/functions/_shared/easyErfStripePaymentContract";
 
 const KEY = "easy-erf:pending-checkout:v1";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -21,15 +24,7 @@ export function rememberCheckout(
   sessionId?: unknown,
 ) {
   const refs = url.searchParams.getAll("client_reference_id");
-  const hosted =
-    mode === "live" &&
-    typeof sessionId === "string" &&
-    /^cs_live_[A-Za-z0-9]+$/.test(sessionId) &&
-    url.origin === "https://checkout.stripe.com" &&
-    !url.username &&
-    !url.password &&
-    !url.search &&
-    url.pathname === "/c/pay/" + sessionId;
+  const hosted = mode === "live" && isLiveHostedCheckoutUrl(url.href, sessionId);
   const linked =
     sessionId === undefined &&
     url.origin === "https://buy.stripe.com" &&

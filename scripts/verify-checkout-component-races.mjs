@@ -59,7 +59,10 @@ try {
   let redirects = 0;
   await ctx.route("**/*", (route) => {
     const url = new URL(route.request().url());
-    if (url.hostname === "checkout.stripe.com" && url.pathname === "/c/pay/cs_live_mockOnly") {
+    if (
+      url.origin === "https://checkout.stripe.com" &&
+      ["/c/pay/cs_live_mockOnly", "/g/pay/cs_live_mockOnly"].includes(url.pathname)
+    ) {
       redirects++;
       return route.fulfill({
         body: "<h1>Synthetic checkout destination</h1>",
@@ -325,33 +328,42 @@ try {
   }
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
-    await check(
-      width + "px: invitation is read-only until a deliberate confirmed purchase",
-      async () => {
-        await openInvitation();
-        await release("availability", 0, invitation);
-        await page.getByText("Erf 42 · Portion 0", { exact: true }).waitFor();
-        assert.equal(await page.getByText(/Wrong Town/).count(), 0);
-        assert.equal(await button().isDisabled(), true);
-        await page.getByRole("button", { name: /Overall Property Check/ }).click();
-        await page.getByRole("checkbox").check();
-        await hold("checkout");
-        await button().click();
-        await gate("checkout");
-        const before = redirects;
-        await page.evaluate((v) => window.checkoutFixture.release("checkout", 0, v), {
-          data: {
-            ...valid.data,
-            mode: "live",
-            sessionId: "cs_live_mockOnly",
-            url: "https://checkout.stripe.com/c/pay/cs_live_mockOnly#fixture",
-          },
-          error: null,
-        });
-        await page.getByRole("heading", { name: "Synthetic checkout destination" }).waitFor();
-        assert.equal(redirects, before + 1);
-      },
-    );
+    for (const path of ["c", "g"]) {
+      await check(
+        width +
+          "px: invitation is read-only until a deliberate confirmed purchase via /" +
+          path +
+          "/pay/",
+        async () => {
+          await openInvitation();
+          await release("availability", 0, invitation);
+          await page.getByText("Erf 42 · Portion 0", { exact: true }).waitFor();
+          assert.equal(await page.getByText(/Wrong Town/).count(), 0);
+          assert.equal(await button().isDisabled(), true);
+          await page.getByRole("button", { name: /Overall Property Check/ }).click();
+          await page.getByRole("checkbox").check();
+          await hold("checkout");
+          await button().click();
+          await gate("checkout");
+          const before = redirects;
+          await page.evaluate((v) => window.checkoutFixture.release("checkout", 0, v), {
+            data: {
+              ...valid.data,
+              mode: "live",
+              sessionId: "cs_live_mockOnly",
+              url: `https://checkout.stripe.com/${path}/pay/cs_live_mockOnly#fixture`,
+            },
+            error: null,
+          });
+          await page.getByRole("heading", { name: "Synthetic checkout destination" }).waitFor();
+          assert.equal(
+            page.url(),
+            `https://checkout.stripe.com/${path}/pay/cs_live_mockOnly#fixture`,
+          );
+          assert.equal(redirects, before + 1);
+        },
+      );
+    }
     await check(
       width + "px: a copied link or stale lookup cannot open checkout for another owner",
       async () => {
@@ -374,6 +386,10 @@ try {
       for (const url of [
         valid.data.url,
         "https://checkout.stripe.com/c/pay/cs_live_other",
+        "https://checkout.stripe.com/g/pay/cs_live_other",
+        "https://checkout.stripe.com/g/pay/cs_live_mockOnly?unexpected=1",
+        "https://checkout.stripe.com/g/pay/cs_test_mockOnly",
+        "https://checkout.stripe.com.example.invalid/g/pay/cs_live_mockOnly",
         "https://example.invalid/c/pay/cs_live_mockOnly",
       ]) {
         await openInvitation();
