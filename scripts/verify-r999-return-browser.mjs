@@ -197,12 +197,22 @@ try {
       assert.ok((await status.innerText()).includes(reference));
       assert.doesNotMatch(
         await page.locator("body").innerText(),
-        /Payment is confirmed and this property/,
+        /Payment is confirmed and this property|Payment received/i,
       );
+      const bounds = await refresh.boundingBox();
+      assert.ok(
+        bounds && bounds.y >= 0 && bounds.y + bounds.height <= page.viewportSize().height,
+        "Status and action should fit on the initial screen",
+      );
+      const how = page.locator("summary").filter({ hasText: "How the investigation works" });
+      await how.click();
+      await page.getByText("Human reviewer checks the file", { exact: true }).waitFor();
+      await how.click();
       await screenshot("matched");
       pass("delayed payment refresh matches exact order and distinguishes test mode");
       await reload([old, ready]);
       assert.equal(rpcCalls, 0);
+      await screenshot("ready");
       await page.getByRole("button", { name: "Open this report", exact: true }).click();
       const report = page.getByRole("region", { name: "Opened finished report" });
       const see = async () => {

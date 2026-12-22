@@ -196,7 +196,7 @@ function CustomerOrdersPage() {
   return (
     <CustomerWorkspaceShell activeTab="reports">
       <section aria-label="Done-for-You Reports">
-        <div>
+        {!paymentReceived && selectedReportId === null && <div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0D1B2A] px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-white">
             <ShieldCheck className="h-3 w-3 text-[#FF8A33]" /> Done for You
           </span>
@@ -206,7 +206,7 @@ function CustomerOrdersPage() {
           <p className="mt-1 max-w-2xl text-sm leading-6 text-[#64748B]">
             Track paid property investigations here, then choose a finished Human-Reviewed Easy Erf Report to open.
           </p>
-        </div>
+        </div>}
 
         {paymentReceived && !ordersFailed && (selectedReportId === null || !selectedReport) ? (
           <PaymentReceivedPanel order={matched} hasOtherOrders={orders.length > 0}
@@ -280,28 +280,23 @@ function PaymentReceivedPanel({ order, hasOtherOrders, loading, onRefresh, onOpe
   const confirmed = status === "paid" || status === "processing" || status === "ready";
 
   return (
-    <section className="mt-7 overflow-hidden rounded-[2rem] border border-emerald-500/25 bg-white shadow-soft">
+    <section className="mt-4 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-soft">
       <div className="grid lg:grid-cols-[minmax(0,1.1fr)_minmax(19rem,0.9fr)]">
-        <div className="bg-[#0D1B2A] p-6 text-white sm:p-8">
+        <div className="bg-[#0D1B2A] p-4 text-white sm:p-7">
           <div className="inline-flex items-center gap-2 rounded-full border border-emerald-300/20 bg-emerald-400/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-200">
             {confirmed ? <CheckCircle2 className="h-4 w-4" /> : <Clock3 className="h-4 w-4" />} Payment status
           </div>
-          <h2 className="mt-4 text-3xl font-semibold tracking-tight">
-            Check your payment and investigation status.
-          </h2>
-          <p className="mt-3 max-w-2xl text-sm leading-7 text-white/70">
-            Your recorded orders below show the payment and investigation status for this account. Returning from checkout alone does not confirm a new payment.
-          </p>
-          <div role="status" aria-live="polite" className="mt-5 rounded-2xl border border-white/10 bg-white/[0.06] p-4 text-base leading-6">
+          <h2 className="sr-only">Check your payment and investigation status.</h2>
+          <div role="status" aria-live="polite" className="mt-3 text-base leading-6">
             {loading ? (
               <p>Checking your account for this order…</p>
             ) : order && confirmed ? (
               <>
-                <p className="font-semibold text-emerald-200">
+                <p className="text-xl font-semibold tracking-tight text-emerald-200">
                   {!isTestOrder(order)
                     ? "Payment recorded · R999" : "Test order · no live payment"}
                 </p>
-                <p className="mt-2 break-words font-semibold">{propertyReference}</p>
+                <p className="mt-2 [overflow-wrap:anywhere] font-semibold">{propertyReference}</p>
                 <p className="mt-1 text-sm text-white/85">{focus ?? DONE_FOR_YOU_INVESTIGATION_NAME} · {formatOrderReference(order.id)}</p>
                 <p className="mt-2">{status === "ready" ? "Your report is ready." : status === "processing" ? "Your investigation is underway." : "Your order is in the review queue."}</p>
                 {status === "ready" && (
@@ -315,20 +310,21 @@ function PaymentReceivedPanel({ order, hasOtherOrders, loading, onRefresh, onOpe
                 <p className="font-semibold text-amber-200">
                   {order ? "Your order needs a status check." : hasOtherOrders ? "We could not match this checkout to an order." : "No recorded order is available yet."}
                 </p>
-                <p className="mt-2">If you paid, do not pay again. Check your Stripe receipt and make sure you are signed in to the account you used. Earlier orders may still appear below.</p>
+                <p className="mt-2">If you paid, do not pay again. Check your Stripe receipt and sign in with the account you used.</p>
+                <p className="mt-2 text-sm leading-5 text-slate-300">Returning from checkout alone does not confirm a new payment. Earlier orders may still appear below.</p>
                 <Link to="/contact" className="mt-2 inline-flex min-h-11 items-center font-semibold underline">Contact Easy Erf for help</Link>
               </>
             )}
           </div>
-          <button type="button" disabled={loading} onClick={onRefresh} className="mt-4 min-h-12 rounded-xl bg-white px-5 font-semibold text-slate-950 disabled:opacity-60">
+          {status !== "ready" && <button type="button" disabled={loading} onClick={onRefresh} className="mt-4 min-h-12 rounded-xl bg-white px-5 font-semibold text-slate-950 disabled:opacity-60">
             {loading ? "Checking…" : "Check status again"}
-          </button>
+          </button>}
         </div>
 
-        <div className="p-6 sm:p-8">
-          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#B24A00]">
-            <ListChecks className="h-4 w-4" /> What happens next
-          </div>
+        <details className="px-5 py-3 sm:px-7">
+          <summary className="cursor-pointer py-3 text-base font-semibold text-slate-900">
+            <ListChecks className="mr-2 inline h-5 w-5 text-orange-700" /> How the investigation works
+          </summary>
           <div className="mt-4 space-y-3">
             {[
               [
@@ -339,7 +335,7 @@ function PaymentReceivedPanel({ order, hasOtherOrders, loading, onRefresh, onOpe
               [
                 "2",
                 "Easy Erf works through the investigation",
-                "We reuse completed work, work through the standard property investigation and review a third-party property data report during Early Access where available.",
+                "We use the work you saved and check available property records. We flag anything we cannot verify.",
               ],
               [
                 "3",
@@ -371,10 +367,10 @@ function PaymentReceivedPanel({ order, hasOtherOrders, loading, onRefresh, onOpe
               <Clock3 className="h-4 w-4 text-[#FF6A00]" /> Current early-access target: about 3 business days
             </div>
             <p className="mt-2 text-xs leading-5 text-[#64748B]">
-              The investigation starts after payment is confirmed. If a critical piece of evidence cannot be obtained or verified, the final report will make that explicit rather than silently guessing.
+              The investigation starts after payment is confirmed. Your report will show which questions still need evidence.
             </p>
           </div>
-        </div>
+        </details>
       </div>
     </section>
   );
@@ -589,7 +585,7 @@ function CustomerOrderCard({
   const steps = [
     {
       key: "paid",
-      label: "Payment received",
+      label: isTestOrder(order) ? "Test checkout" : "Payment received",
       done: ["paid", "processing", "ready"].includes(status),
     },
     {
@@ -604,8 +600,8 @@ function CustomerOrderCard({
     <article className="rounded-[2rem] border border-[#0D1B2A]/10 bg-white p-5 shadow-soft sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <StatusBadge status={status} />
-          <h2 className="mt-3 break-words text-lg font-semibold text-[#0D1B2A]">{propertyReference}</h2>
+          <StatusBadge status={status} label={isTestOrder(order) && status === "paid" ? "Test order" : undefined} />
+          <h2 className="mt-3 [overflow-wrap:anywhere] text-lg font-semibold text-[#0D1B2A]">{propertyReference}</h2>
           <p className="mt-1 text-xs text-[#64748B]">
             {order.review_focus
               ? humanReviewFocusLabel(order.review_focus)
@@ -614,17 +610,24 @@ function CustomerOrderCard({
               ? ` · ${humanReviewIntendedUseLabel(order.intended_use)}`
               : ""}
           </p>
-          <p className="mt-2 text-[11px] font-semibold text-[#64748B]">
+          <p className="mt-2 text-xs font-semibold text-[#64748B]">
             Order reference {formatOrderReference(order.id)} · Ordered {formatReportDate(order.created_at)}
           </p>
         </div>
-        <div className="text-right">
+        <div className="flex items-center gap-2 text-left sm:block sm:text-right">
           <div className="text-sm font-semibold tabular-nums text-[#0D1B2A]">
-            R{(order.price_cents / 100).toFixed(0)}
+            {isTestOrder(order) ? "Simulated " : ""}R{(order.price_cents / 100).toFixed(0)}
           </div>
           <div className="mt-1 text-[10px] text-[#64748B]">One property</div>
         </div>
       </div>
+
+      {order.parcel_id && (
+        <details className="mt-3 text-sm text-slate-600">
+          <summary className="cursor-pointer py-2 font-medium">Exact parcel reference</summary>
+          <p className="break-all font-mono">{order.parcel_id}</p>
+        </details>
+      )}
 
       {order.review_context ? (
         <div className="mt-4 rounded-2xl border border-[#D9E6F2] bg-[#F7FBFF] p-4 text-xs leading-5 text-[#0D1B2A]/72">
@@ -656,7 +659,7 @@ function CustomerOrderCard({
       {status === "paid" ? (
         <div className="mt-4 rounded-2xl border border-[#FF6A00]/20 bg-[#FFF7ED] p-4 text-xs leading-5 text-[#0D1B2A]">
           <div className="font-semibold">
-            {isTestOrder(order) ? "Test order · no live payment" : "Payment is confirmed and this property is waiting for Easy Erf to start the investigation."}
+            {isTestOrder(order) ? "This test did not charge your card." : "Payment is confirmed and this property is waiting for Easy Erf to start the investigation."}
           </div>
           <p className="mt-1 text-[#64748B]">
             Current early-access target: about 3 business days. You do not need to resubmit anything.
@@ -737,11 +740,12 @@ function isTestOrder(order: ReportOrder) {
 }
 
 function orderPropertyReference(order: ReportOrder) {
-  return (
-    payloadText(order.payload, "propertyReference") ??
-    order.parcel_id ??
-    "Property reference pending"
-  );
+  const reference = payloadText(order.payload, "propertyReference");
+  const suffix = " · " + order.parcel_id;
+  if (order.parcel_id && reference?.endsWith(suffix) && /^Erf \d+ · Portion \d+ · csg:/.test(reference)) {
+    return reference.slice(0, -suffix.length);
+  }
+  return reference ?? order.parcel_id ?? "Property reference pending";
 }
 
 function payloadText(payload: unknown, key: string): string | null {
