@@ -14,7 +14,7 @@ export function MapPlotSave({
   owner: string | null;
   parcel: IndexedOfficialParcel;
 }) {
-  const [state, setState] = useState<"idle" | "busy" | "saved" | "existing" | "unknown" | "signin">(
+  const [state, setState] = useState<"idle" | "busy" | "saved" | "existing" | "confirmed" | "unknown" | "signin">(
     "idle",
   );
   const request = useRef<AbortController | null>(null);
@@ -67,7 +67,7 @@ export function MapPlotSave({
         </a>
       </div>
     );
-  if (state === "saved" || state === "existing")
+  if (state === "saved" || state === "existing" || state === "confirmed")
     return (
       <Link
         to="/dashboard"
@@ -86,7 +86,7 @@ export function MapPlotSave({
       >
         <BookmarkCheck size={17} />
         <span role="status">
-          {state === "existing" ? "Already saved" : "Saved"}
+          {state === "confirmed" ? "Plot details updated" : state === "existing" ? "Already saved" : "Saved"}
           <span className="block underline underline-offset-2">Compare in My Properties</span>
         </span>
       </Link>

@@ -13,6 +13,8 @@ import {
 } from "@/lib/parcels/officialParcelId";
 import type { IndexedOfficialParcel } from "@/lib/search/officialParcelIndex";
 import { extractExteriorRing } from "@/lib/sitePotential/parcelRing";
+import { patchSavedPropertyUserData } from "./savedPropertyUserData";
+import { checkoutParcelNumbers } from "../../../supabase/functions/_shared/easyErfStripePaymentContract";
 import { toSupabaseJson } from "@/lib/supabase/json";
 
 // A bookmark belongs to the stand. Neither the user's position nor the tap is saved.
@@ -94,11 +96,11 @@ export async function saveMapPlot(
   client = supabase,
 ) {
   const data = mapBookmark(parcel);
-  const exists = async () => {
+  const checkExisting = async () => {
     const read = await readPropertyWithSession(client.auth, owner, signal, (access) =>
       client
         .from("saved_properties")
-        .select("user_id,parcel_id")
+        .select("user_id,parcel_id,bookmark:user_data->>normalizedParcelId,identity:user_data->normalizedParcel->>id")
         .eq("user_id", owner)
         .eq("parcel_id", parcel.id)
         .setHeader("Authorization", "Bearer " + access)
@@ -112,9 +114,40 @@ export async function saveMapPlot(
       read.data[0].parcel_id !== parcel.id
     )
       throw new Error("Bookmark identity mismatch.");
-    return true;
+    const row = read.data[0];
+    // Some old bookmarks have an exact parcel pointer but no map identity.
+    // Only a deliberate save of the matching CSG feature may fill this gap.
+    // Sending no expected normalizedParcel rejects any concurrent addition,
+    // including a malformed, incomplete or conflicting existing identity.
+    if (row.identity == null && row.bookmark === parcel.id) {
+      const numbers = checkoutParcelNumbers(parcel.id);
+      if (!numbers || numbers.portion === null || !/^\d+$/.test(parcel.erf ?? "") ||
+          !/^\d{1,5}$/.test(parcel.portion ?? "") ||
+          Number(parcel.erf) !== numbers.erf || Number(parcel.portion) !== numbers.portion ||
+          parcel.lpi?.toLowerCase() !== parcel.id.split(":")[2].toLowerCase()) {
+        throw new Error("Check the plot and portion on the map.");
+      }
+      const accessToken = await propertySession(client.auth, owner, signal);
+      const patched = await patchSavedPropertyUserData(
+        parcel.id,
+        { normalizedParcelId: parcel.id, normalizedParcel: data.normalizedParcel },
+        client,
+        { normalizedParcelId: parcel.id },
+        { accessToken, signal, assertCurrent: () => signal.throwIfAborted() },
+      );
+      await propertySession(client.auth, owner, signal);
+      if (patched.normalizedParcelId !== parcel.id ||
+          (patched.normalizedParcel as { id?: string } | null)?.id !== parcel.id)
+        throw new Error("Bookmark repair unconfirmed.");
+      return "confirmed" as const;
+    }
+    if ((row.identity != null && row.identity !== parcel.id) ||
+        (row.bookmark != null && row.bookmark !== parcel.id))
+      throw new Error("Bookmark identity mismatch.");
+    return "existing" as const;
   };
-  if (await exists()) return "existing";
+  const existing = await checkExisting();
+  if (existing) return existing;
   const current = await propertySession(client.auth, owner, signal);
   signal.throwIfAborted();
   // The account + parcel pair is unique. DO NOTHING preserves every namespace
@@ -135,7 +168,10 @@ export async function saveMapPlot(
   if (rejectedPropertySession(result.error)) throw new PropertySessionError();
   if (result.error || !Array.isArray(result.data)) throw new Error("Save unconfirmed.");
   const rows = result.data;
-  if (!rows.length && (await exists())) return "existing";
+  if (!rows.length) {
+    const concurrent = await checkExisting();
+    if (concurrent) return concurrent;
+  }
   await propertySession(client.auth, owner, signal);
   if (rows.length !== 1 || rows[0]?.user_id !== owner || rows[0]?.parcel_id !== parcel.id)
     throw new Error("Bookmark identity mismatch.");

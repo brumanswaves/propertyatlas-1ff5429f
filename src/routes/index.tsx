@@ -571,7 +571,7 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
           <PlotCard
             parcel={picked.parcel}
             saveAction={
-              <MapPlotSave key={picked.parcel.id} owner={userId} parcel={picked.parcel} />
+              <MapPlotSave key={`${userId}:${picked.parcel.id}`} owner={userId} parcel={picked.parcel} />
             }
             onClose={() => setPick(null)}
             onContinue={() => {
