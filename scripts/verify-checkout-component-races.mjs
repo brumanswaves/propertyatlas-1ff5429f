@@ -3,19 +3,19 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdirSync, createWriteStream, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {chromium} from 'playwright';
+const {chromium}=await import(process.env.EASY_ERF_PLAYWRIGHT_MODULE || 'playwright');
 const base='http://127.0.0.1:4191';
-const out=resolve('artifacts/component-races');mkdirSync(out,{recursive:true});
+const out=resolve(process.env.EASY_ERF_BROWSER_ARTIFACTS || 'artifacts', 'component-races');mkdirSync(out,{recursive:true});
 const log=createWriteStream(resolve(out,'server.log'));
-const server=spawn(process.execPath,['scripts/checkout-race-preview.mjs'],{env:{PATH:process.env.PATH,EASY_ERF_EGRESS_LOG:resolve(out,'egress.jsonl')},stdio:['ignore','pipe','pipe']});
+const server=spawn(process.execPath,['scripts/checkout-race-preview.mjs'],{env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:process.env.TEMP,TMP:process.env.TMP,EASY_ERF_EGRESS_LOG:resolve(out,'egress.jsonl')},stdio:['ignore','pipe','pipe']});
 server.stdout.pipe(log);server.stderr.pipe(log);
 let browser;const checks=[],failures=[],egress=[],pageErrors=[];
 const user=id=>({data:{user:id?{id,email:`${id}@example.invalid`}:null},error:null});
-const valid={data:{ok:true,mode:'test',url:'https://buy.stripe.com/synthetic-local-only'},error:null};
+const valid={data:{ok:true,mode:'test',reviewRequestId:'22222222-2222-4222-8222-222222222222',url:'https://buy.stripe.com/synthetic-local-only?client_reference_id=22222222-2222-4222-8222-222222222222'},error:null};
 async function check(name,action){await action();checks.push(name);console.log(`PASS ${name}`)}
 try {
  for(let i=0;i<100;i++){try{if((await fetch(base)).ok)break;}catch{} if(i===99)throw Error('Fixture server unavailable');await new Promise(r=>setTimeout(r,100))}
- browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium'});
+ browser=await chromium.launch({headless:true,executablePath:process.env.EASY_ERF_BROWSER_EXECUTABLE || '/usr/bin/chromium'});
  const ctx=await browser.newContext({serviceWorkers:'block'});
  let redirects=0;
  await ctx.route('**/*',route=>{
@@ -24,19 +24,19 @@ try {
   if(url.origin===base)return route.continue();
   egress.push(url.origin+url.pathname);return route.abort();
  });
- const page=await ctx.newPage();page.on('pageerror',e=>pageErrors.push(e.message));page.setDefaultTimeout(10000);
+ const page=await ctx.newPage();page.on('pageerror',e=>pageErrors.push(e.message));page.setDefaultTimeout(10000);page.setDefaultNavigationTimeout(45000);
  const button=()=>page.getByRole('button',{name:/Investigate this property for me/});
  const fixture=(action,arg)=>page.evaluate(({action,arg})=>window.checkoutFixture[action](arg),{action,arg});
  const flush=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(r,0)))));
  const hold=kind=>fixture('hold',kind);
  async function release(kind,index,value){await page.evaluate(({kind,index,value})=>window.checkoutFixture.release(kind,index,value),{kind,index,value});await flush()}
- async function prepare(){await page.goto(base+'/pricing?parcelId=csg:lpi:synthetic-race');await page.getByText('Signed in as owner-a@example.invalid.',{exact:false}).waitFor();await page.getByRole('button',{name:/Overall Property Check/}).click();await page.locator('textarea').fill('Private synthetic A brief');await page.getByRole('checkbox').check();assert.equal(await button().isEnabled(),true)}
+ async function prepare(){await page.goto(base+'/pricing?parcelId=csg:lpi:c00000010000004200000');await page.getByText('Signed in as owner-a@example.invalid.',{exact:false}).waitFor();await page.getByRole('button',{name:/Overall Property Check/}).click();await page.locator('textarea').fill('Private synthetic A brief');await page.getByRole('checkbox').check();assert.equal(await button().isEnabled(),true)}
  async function gate(kind,index=0){await page.waitForFunction(({kind,index})=>window.checkoutFixture.gates[kind].length>index,{kind,index})}
  async function transition(value){
   if(value==='switch'||value==='ABA'){await fixture('emit','owner-b');if(value==='ABA')await fixture('emit','owner-a')}
   if(value==='logout')await fixture('emit',null);
   if(value==='departure')await fixture('navigate','/');
-  if(value==='search-navigation')await fixture('navigate','/pricing?parcelId=csg:lpi:synthetic-race&source=changed');
+  if(value==='search-navigation')await fixture('navigate','/pricing?parcelId=csg:lpi:c00000010000004200000&source=changed');
   await flush();
  }
  for(const phase of ['auth','checkout'])for(const change of ['switch','logout','ABA','departure','search-navigation']){
@@ -59,7 +59,7 @@ try {
   await release('navigation',0,null);await page.getByRole('heading',{name:'Synthetic destination'}).waitFor();
  });
  await check('resolved pricing navigation permits a fresh deliberate attempt',async()=>{
-  await prepare();await fixture('navigate','/pricing?parcelId=csg:lpi:synthetic-race&source=changed');await flush();await button().click();await page.getByText('Synthetic unavailable',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.checkoutFixture.calls.length),1);assert.equal(await button().isEnabled(),true);
+  await prepare();await fixture('navigate','/pricing?parcelId=csg:lpi:c00000010000004200000&source=changed');await flush();await button().click();await page.getByText('Synthetic unavailable',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.checkoutFixture.calls.length),1);assert.equal(await button().isEnabled(),true);
  });
  await check('getUser B without auth event cannot submit A answers',async()=>{
   await prepare();await hold('auth');await button().click();await gate('auth');await release('auth',0,user('owner-b'));
@@ -85,9 +85,20 @@ try {
  await check('late error-body response cannot display stale error after owner switch',async()=>{
   await prepare();await hold('checkout');await hold('errorBody');await button().click();await gate('checkout');await page.evaluate(()=>window.checkoutFixture.release('checkout',0,window.checkoutFixture.errorResponse()));await gate('errorBody');await fixture('emit','owner-b');await release('errorBody',0,{error:'Synthetic late error'});assert.equal(await page.getByText('Synthetic late error',{exact:true}).count(),0);
  });
+ await check('different checkout reference blocks handoff', async()=>{
+  await prepare();await hold('checkout');const before=redirects;await button().click();await gate('checkout');
+  await release('checkout',0,{data:{...valid.data,reviewRequestId:'33333333-3333-4333-8333-333333333333'}});
+  await page.getByText(/We could not match this checkout/).waitFor();assert.equal(redirects,before);
+ });
+ await check('unconfirmed plot gives a direct map recovery path',async()=>{
+  await prepare();await hold('checkout');await button().click();await gate('checkout');
+  await release('checkout',0,{data:{ok:false,code:'PLOT_NOT_CONFIRMED',error:'Check the saved record.'}});
+  const link=page.getByRole('link',{name:'Return to the selected plot'});
+  assert.equal(new URL(await link.getAttribute('href'),base).searchParams.get('officialParcel'),'csg:lpi:c00000010000004200000');
+ });
  assert.deepEqual(egress,[]);assert.deepEqual(pageErrors,[]);
 } catch(e){failures.push(e.stack);process.exitCode=1;console.error(e)}
 finally {
- if(browser)await browser.close();server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));log.end();
+ if(browser)await browser.close();if(server.exitCode===null && server.signalCode===null){await new Promise(r=>{server.once('exit',r);server.kill('SIGTERM')})}log.end();
  writeFileSync(resolve(out,'receipt.json'),JSON.stringify({checks,failures,egress,pageErrors,serverStopped:true,limits:'Actual pricing component and TanStack Router; synthetic SDK and intercepted destination. No remote effects or live acceptance.'},null,2));
 }

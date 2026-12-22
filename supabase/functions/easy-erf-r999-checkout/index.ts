@@ -3,7 +3,7 @@ import Stripe from "npm:stripe@22.6.0";
 
 import { validateHumanReviewCheckoutRequest } from "../_shared/easyErfHumanReviewContract.ts";
 import { inspectEasyErfPaymentLink } from "../_shared/easyErfR999LaunchReadiness.ts";
-import { parseAcceptedPaymentLinkIds } from "../_shared/easyErfStripePaymentContract.ts";
+import { checkoutParcelNumbers, isConfirmedParcelId, parseAcceptedPaymentLinkIds } from "../_shared/easyErfStripePaymentContract.ts";
 
 declare const Deno: {
   env: { get(key: string): string | undefined };
@@ -42,10 +42,6 @@ function bearerToken(request: Request): string | null {
   return token || null;
 }
 
-function isConfirmedParcelId(value: string | null | undefined): value is string {
-  return Boolean(value && /^(csg|kouga|official):/i.test(value.trim()));
-}
-
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
@@ -71,7 +67,6 @@ Deno.serve(async (request: Request) => {
     );
   }
   const confirmedParcelId = brief.parcelId.trim();
-  const propertyReference = brief.propertyReferenceHint?.trim() || confirmedParcelId;
 
   const checkoutMode = resolveCheckoutMode();
   if (!checkoutMode) {
@@ -83,11 +78,12 @@ Deno.serve(async (request: Request) => {
 
   const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY")?.trim();
   const supabaseUrl = Deno.env.get("SUPABASE_URL")?.trim();
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY")?.trim();
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
   const acceptedIds = parseAcceptedPaymentLinkIds(
     Deno.env.get("EASY_ERF_R999_PAYMENT_LINK_IDS"),
   );
-  if (!stripeSecretKey || !supabaseUrl || !serviceRoleKey || acceptedIds.size === 0) {
+  if (!stripeSecretKey || !supabaseUrl || !anonKey || !serviceRoleKey || acceptedIds.size === 0) {
     return json({ ok: false, error: "Human Review checkout is not configured." }, 503);
   }
 
@@ -104,6 +100,33 @@ Deno.serve(async (request: Request) => {
   if (userError || !user) {
     return json({ ok: false, error: "Sign in before starting Human Review checkout." }, 401);
   }
+
+  // Read only the selected map identity, as the customer. Never infer a match
+  // from an erf number, email, free text or another customer's saved file.
+  const customer = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: "Bearer " + token } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: saved, error: readError } = await customer
+    .from("saved_properties")
+    .select("user_id,parcel_id,identity:user_data->normalizedParcel->>id,lpi:user_data->normalizedParcel->>lpi,parcelKey:user_data->normalizedParcel->>parcelKey,source:user_data->normalizedParcel->>source,erf:user_data->normalizedParcel->>erfNumber,portion:user_data->normalizedParcel->>portion")
+    .eq("user_id", user.id)
+    .eq("parcel_id", confirmedParcelId)
+    .maybeSingle();
+  if (readError) {
+    return json({ ok: false, error: "We could not check your saved plot. No payment was started. Try again shortly." }, 503);
+  }
+  const numbers = checkoutParcelNumbers(confirmedParcelId);
+  const key = numbers?.portion === null ? saved?.parcelKey : saved?.lpi;
+  if (!saved || !numbers || saved.user_id !== user.id || saved.parcel_id !== confirmedParcelId ||
+      typeof key !== "string" || key.trim().toLowerCase() !== confirmedParcelId.split(":")[2].toLowerCase() ||
+      saved.identity !== confirmedParcelId || saved.source !== "csg" ||
+      !/^\d+$/.test(saved.erf ?? "") || Number(saved.erf) !== numbers.erf ||
+      !/^\d{1,5}$/.test(saved.portion ?? "") ||
+      (numbers.portion !== null && Number(saved.portion) !== numbers.portion)) {
+    return json({ ok: false, code: "PLOT_NOT_CONFIRMED", error: "Open this plot on the map while signed in, check the erf and portion, then save it before paying." }, 409);
+  }
+  const propertyReference = "Erf " + numbers.erf + " · Portion " + Number(saved.portion) + " · " + confirmedParcelId;
 
   const expectedLivemode = checkoutMode === "live";
   const stripe = new Stripe(stripeSecretKey);

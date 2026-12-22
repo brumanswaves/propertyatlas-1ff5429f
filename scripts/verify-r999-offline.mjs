@@ -10,7 +10,7 @@ import "./verify-mobile-network.mjs";
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const BRIEF = "22222222-2222-4222-8222-222222222222";
 const ORDER = "33333333-3333-4333-8333-333333333333";
-const PARCEL = "csg:lpi:synthetic-offline-parcel";
+const PARCEL = "csg:lpi:c00000010000004200000";
 const checks = [];
 const sources = {};
 let state;
@@ -19,6 +19,7 @@ const settings = {
   STRIPE_SECRET_KEY: "synthetic-key",
   STRIPE_WEBHOOK_SECRET: "synthetic-signature-secret",
   SUPABASE_URL: "http://127.0.0.1:55433",
+  SUPABASE_ANON_KEY: "synthetic-public-key",
   SUPABASE_SERVICE_ROLE_KEY: "synthetic-service-key",
   EASY_ERF_R999_PAYMENT_LINK_IDS: "plink_fixture",
   EASY_ERF_R999_CHECKOUT_MODE: "test",
@@ -49,6 +50,7 @@ function reset() {
     insertError: false,
     attachError: false,
     recordError: false,
+    saved: { parcel_id: PARCEL, user_id: OWNER, identity: PARCEL, lpi: PARCEL.split(":")[2].toUpperCase(), source: "csg", erf: "42", portion: "0" },
     lookupError: false,
   };
 }
@@ -114,6 +116,21 @@ const admin = {
     }),
   },
   from(table) {
+    if (table === "saved_properties") {
+      const filters = {};
+      return {
+        select(fields) {
+          assert.ok(!fields.includes("*") && !fields.split(",").includes("user_data"));
+          return this;
+        },
+        eq(column, value) { filters[column] = value; return this; },
+        async maybeSingle() {
+          assert.equal(filters.user_id, OWNER);
+          assert.equal(filters.parcel_id, PARCEL);
+          return { data: state.saved, error: state.readError ? {code:"SYNTHETIC"} : null };
+        }
+      };
+    }
     assert.equal(table, "human_review_requests", "No unrelated/private source reads");
     let inserted;
     const query = {
@@ -142,7 +159,7 @@ const admin = {
           data: state.lookupError
             ? null
             : {
-                id: BRIEF,
+                id: state.mismatch ? ORDER : BRIEF,
                 user_id: OWNER,
                 parcel_id: PARCEL,
                 property_reference_hint: "Synthetic parcel",
@@ -233,6 +250,7 @@ await check(
     assert.equal(state.inserts[0].user_id, OWNER);
     assert.equal(state.inserts[0].parcel_id, PARCEL);
     assert.equal(state.inserts[0].context, brief.context);
+    assert.equal(state.inserts[0].property_reference_hint, "Erf 42 · Portion 0 · " + PARCEL);
     const url = new URL(result.body.url);
     assert.equal(url.searchParams.get("client_reference_id"), BRIEF);
     assert.ok(!url.toString().includes(PARCEL));
@@ -243,6 +261,8 @@ await check("scope/parcel/identity gates reject before any brief write", async (
   for (const [body, auth, status] of [
     [{ ...brief, scopeAcknowledged: false }, "Bearer synthetic", 400],
     [{ ...brief, parcelId: "1570" }, "Bearer synthetic", 400],
+    [{ ...brief, parcelId: "csg:lpi:unknown" }, "Bearer synthetic", 400],
+    [{ ...brief, parcelId: "csg:lpi:c00000010000000000000" }, "Bearer synthetic", 400],
     [brief, "", 401],
   ]) {
     assert.equal((await checkout(body, auth)).status, status);
@@ -251,6 +271,17 @@ await check("scope/parcel/identity gates reject before any brief write", async (
   assert.equal((await checkout()).status, 401);
   assert.equal(state.inserts.length, 0);
   assert.equal(state.calls.length, 0);
+});
+await check("no checkout unless the exact saved map record belongs to the signed-in buyer", async () => {
+  const original = state.saved;
+  for(const mismatch of [null, {identity:"wrong"}, {lpi:"unrelated"}, {lpi:null}, {portion:"999999"}, {user_id:ORDER}, {parcel_id:"other"}, {source:"manual"}, {erf:"43"}, {portion:"1"}]) {
+    state.saved = mismatch && {...original,...mismatch};
+    assert.equal((await checkout()).status,409);
+  }
+  state.saved=original; state.readError=true;
+  assert.equal((await checkout()).status,503);
+  assert.equal(state.calls.length,0);
+  assert.equal(state.inserts.length,0);
 });
 for (const [name, change] of [
   [
@@ -411,6 +442,20 @@ await check("wrong total/currency fails closed before order recording", async ()
     assert.equal((await webhook(override)).status, 400);
   assert.equal(state.rpcs.length, 0);
 });
+await check("temporary brief read failure never falls through to another payment match", async () => {
+  state.lookupError=true;
+  const result=await webhook();
+  assert.equal(result.status,503);
+  assert.equal(result.body.recorded,false);
+  assert.equal(state.rpcs.length,0);
+});
+await check("mismatched investigation response never records or attaches an order", async () => {
+  state.mismatch = true;
+  const result = await webhook();
+  assert.equal(result.status,409);
+  assert.equal(result.body.recorded,false);
+  assert.equal(state.rpcs.length,0);
+});
 await check("attachment failure reports recorded payment honestly for retry", async () => {
   state.attachError = true;
   const result = await webhook();
@@ -424,6 +469,10 @@ await check("payment persistence failure cannot claim recorded order", async () 
   assert.equal(result.body.recorded, false);
   assert.equal(state.rpcs.length, 1);
 });
+if (process.env.EASY_ERF_PGLITE_MODULE) {
+  const { runJourney } = await import("./verify-r999-journey.mjs");
+  await runJourney({ load, reset, admin, checkout, webhook, brief });
+}
 const output = resolve(process.env.EASY_ERF_BROWSER_ARTIFACTS || "artifacts/r999-offline");
 mkdirSync(output, { recursive: true });
 writeFileSync(

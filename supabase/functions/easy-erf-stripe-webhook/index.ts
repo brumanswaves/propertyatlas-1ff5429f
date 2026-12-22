@@ -81,7 +81,7 @@ async function resolveHumanReviewRequest(
   admin: AdminClient,
   clientReferenceId: string | null,
   requestId: string,
-): Promise<HumanReviewRequestRow | null> {
+): Promise<HumanReviewRequestRow | null | "unavailable"> {
   if (!looksLikeUuid(clientReferenceId)) return null;
 
   const { data, error } = await admin
@@ -92,7 +92,7 @@ async function resolveHumanReviewRequest(
 
   if (error) {
     log("human_review_request_lookup_failed", requestId, { errorCode: error.code ?? null });
-    return null;
+    return "unavailable";
   }
 
   return data && typeof data.id === "string" ? (data as HumanReviewRequestRow) : null;
@@ -314,6 +314,15 @@ Deno.serve(async (request: Request) => {
   const order = validation.order;
   const admin = createAdminClient(supabaseUrl, serviceRoleKey);
   const reviewRequest = await resolveHumanReviewRequest(admin, order.clientReferenceId, requestId);
+  // Only a successful, empty lookup can fall back to a legacy checkout.
+  // A transient read failure must not attach payment via the payer's email.
+  if (reviewRequest === "unavailable") {
+    return json({ received: false, recorded: false, error: "Could not check the investigation request.", requestId }, 503);
+  }
+  if (reviewRequest && (!reviewRequest.user_id || !reviewRequest.parcel_id ||
+      reviewRequest.id.toLowerCase() !== order.clientReferenceId?.toLowerCase())) {
+    return json({ received: false, recorded: false, error: "Investigation account or property unavailable.", requestId }, 409);
+  }
   const propertyReference =
     reviewRequest?.property_reference_hint?.trim() ||
     order.propertyReference?.trim() ||

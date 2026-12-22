@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -16,6 +16,7 @@ import { CustomerWorkspaceShell } from "@/components/account/CustomerWorkspaceSh
 import { HumanReviewedReport } from "@/components/humanReview/HumanReviewedReport";
 import { DeliveredInvestigationReport } from "@/components/humanReview/DeliveredInvestigationReport";
 import { supabase } from "@/integrations/supabase/client";
+import { matchesCheckout, readCheckout } from "@/lib/humanReview/checkoutReturn";
 import { useAuth } from "@/lib/auth/useAuth";
 import {
   customerReportStatus,
@@ -44,6 +45,8 @@ export const Route = createFileRoute("/orders")({
 
 type ReportOrder = {
   id: string;
+  user_id: string;
+  review_request_id: string | null;
   parcel_id: string | null;
   report_type: string;
   status: string;
@@ -70,6 +73,10 @@ function CustomerOrdersPage() {
   const [selectedReportId, setSelectedReportId] = useState<string | null>(readSelectedReportId);
   const userId = user?.id ?? null;
   const [reloadRequest, setReloadRequest] = useState(0);
+  const [checkout, setCheckout] = useState<ReturnType<typeof readCheckout>>(null);
+  useEffect(() => {
+    setCheckout(paymentReceived && selectedReportId === null ? readCheckout(userId) : null);
+  }, [paymentReceived, selectedReportId, userId, reloadRequest]);
   const [orderResponse, setOrderResponse] = useState<{
     userId: string;
     reportId: string | null;
@@ -94,13 +101,12 @@ function CustomerOrdersPage() {
   }, [loading, navigate, user]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    setPaymentReceived(params.get("payment") === "received");
-  }, []);
-
-  useEffect(() => {
-    const syncSelectedReport = () => setSelectedReportId(readSelectedReportId());
+    const syncSelectedReport = () => {
+      const params = new URLSearchParams(window.location.search);
+      setPaymentReceived(params.getAll("payment").length === 1 && params.get("payment") === "received");
+      setSelectedReportId(readSelectedReportId());
+    };
+    syncSelectedReport();
     window.addEventListener("popstate", syncSelectedReport);
     return () => window.removeEventListener("popstate", syncSelectedReport);
   }, []);
@@ -118,26 +124,37 @@ function CustomerOrdersPage() {
         return;
       }
       try {
-        let query = supabase
-          .from("report_orders")
-          .select(
-            "id,user_id,parcel_id,report_type,status,status_enum,payload,price_cents,pdf_storage_path,failure_reason,created_at,completed_at,review_focus,intended_use,review_context,review_content",
-          )
-          .eq("user_id", userId)
-          .eq("provider", "stripe");
-        if (selectedReportId !== null) query = query.eq("id", selectedReportId);
-        const { data, error } = await query
-          .order("created_at", { ascending: false })
-          .abortSignal(request.signal);
-        if (request.signal.aborted) return;
-        if (error) throw error;
-        const rows = data ?? [];
+        const table = supabase.from("report_orders");
+        let rows: ReportOrder[];
+        if (selectedReportId !== null) {
+          let query = table.select("id,user_id,parcel_id,review_request_id,report_type,status,status_enum,payload,price_cents,pdf_storage_path,failure_reason,created_at,completed_at,review_focus,intended_use,review_context,review_content")
+            .eq("user_id", userId)
+            .eq("provider", "stripe");
+          if (selectedReportId !== null) query = query.eq("id", selectedReportId);
+          const { data, error } = await query.abortSignal(request.signal);
+          if (request.signal.aborted) return;
+          if (error) throw error;
+          rows = data as ReportOrder[];
+        } else {
+          // List summaries do not need any report body, receipt, file path or private note.
+          const { data, error } = await table.select("id,user_id,parcel_id,review_request_id,report_type,status,status_enum,price_cents,created_at,completed_at,review_focus,intended_use,propertyReference:payload->>propertyReference,clientReferenceId:payload->>clientReferenceId,orderKind:payload->>orderKind,livemode:payload->livemode,currency:payload->>currency,paymentStatus:payload->>paymentStatus")
+            .eq("user_id", userId)
+            .eq("provider", "stripe")
+            .order("created_at", { ascending: false })
+            .abortSignal(request.signal);
+          if (request.signal.aborted) return;
+          if (error) throw error;
+          rows = data.map(({ propertyReference, clientReferenceId, orderKind, livemode, currency, paymentStatus, ...summary }) => ({
+            ...summary, pdf_storage_path: null, failure_reason: null, review_context: null, review_content: null,
+            payload: { propertyReference, clientReferenceId, orderKind, livemode, currency, paymentStatus },
+          })) as ReportOrder[];
+        }
         if (rows.some((row) => row.user_id !== userId
           || (selectedReportId !== null && row.id.toLowerCase() !== selectedReportId))
           || (selectedReportId !== null && rows.length > 1)) {
           throw new Error("The report response did not match the requested account and order.");
         }
-        settle(rows as ReportOrder[]);
+        settle(rows);
       } catch {
         if (request.signal.aborted) return;
         settle([], true);
@@ -149,7 +166,14 @@ function CustomerOrdersPage() {
     return () => request.abort();
   }, [loading, selectedReportId, userId, reloadRequest]);
 
-  const newestOrder = useMemo(() => orders[0] ?? null, [orders]);
+  // Stripe redirects before the webhook may have recorded the order. A prior
+  // purchase, even of this same erf, can never stand in for the new one.
+  const linked = checkout ? orders.filter((order) => order.review_request_id === checkout.request) : [];
+  const matched = checkout && linked.length === 1 && matchesCheckout(checkout, linked[0]) ? linked[0] : null;
+  const refreshOrders = () => {
+    setOrderResponse(null);
+    setReloadRequest((request) => request + 1);
+  };
   const groupedOrders = useMemo(() => partitionCustomerReportOrders(orders), [orders]);
   const selectedReport = useMemo(
     () => groupedOrders.finished.find(({ order }) => order.id === selectedReportId) ?? null,
@@ -160,6 +184,8 @@ function CustomerOrdersPage() {
     setSelectedReportId(orderId);
     if (typeof window === "undefined") return;
     const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.delete("payment");
+    setPaymentReceived(false);
     if (orderId) nextUrl.searchParams.set("report", orderId);
     else nextUrl.searchParams.delete("report");
     window.history.pushState({}, "", `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
@@ -182,7 +208,10 @@ function CustomerOrdersPage() {
           </p>
         </div>
 
-        {paymentReceived && !ordersFailed ? <PaymentReceivedPanel order={newestOrder} loading={loadingOrders} /> : null}
+        {paymentReceived && !ordersFailed && (selectedReportId === null || !selectedReport) ? (
+          <PaymentReceivedPanel order={matched} hasOtherOrders={orders.length > 0}
+            loading={loadingOrders} onRefresh={refreshOrders} onOpen={selectReport} />
+        ) : null}
 
         <section className="mt-8 space-y-6">
           {loadingOrders ? (
@@ -194,10 +223,7 @@ function CustomerOrdersPage() {
               <p>We could not load your investigation status. Your saved reports have not been changed.</p>
               <button
                 type="button"
-                onClick={() => {
-                  setOrderResponse(null);
-                  setReloadRequest((request) => request + 1);
-                }}
+                onClick={refreshOrders}
                 className="mt-3 min-h-11 rounded-full border border-[#0D1B2A]/20 px-5 py-2 font-semibold text-[#0D1B2A]"
               >
                 Try loading again
@@ -209,10 +235,13 @@ function CustomerOrdersPage() {
             ) : (
               <div role="alert" className="rounded-2xl border border-[#0D1B2A]/10 bg-white p-6 text-sm text-[#64748B]">
                 This exact report is not available to this account, is not yet finished, or could not be loaded. No other report was opened.
+                <button type="button" className="mt-3 block min-h-11 rounded-xl border px-4 font-semibold text-slate-900" onClick={() => selectReport(null)}>
+                  Back to reports
+                </button>
               </div>
             )
           ) : orders.length === 0 ? (
-            <div className="rounded-[2rem] border border-[#0D1B2A]/10 bg-white p-8 text-center shadow-soft">
+            paymentReceived ? null : <div className="rounded-[2rem] border border-[#0D1B2A]/10 bg-white p-8 text-center shadow-soft">
               <div className="text-sm font-semibold text-[#0D1B2A]">
                 No paid done-for-you investigations yet
               </div>
@@ -238,16 +267,24 @@ function CustomerOrdersPage() {
   );
 }
 
-function PaymentReceivedPanel({ order, loading }: { order: ReportOrder | null; loading: boolean }) {
+function PaymentReceivedPanel({ order, hasOtherOrders, loading, onRefresh, onOpen }: {
+  hasOtherOrders: boolean;
+  onOpen: (id: string) => void;
+  order: ReportOrder | null;
+  loading: boolean;
+  onRefresh: () => void;
+}) {
   const propertyReference = order ? orderPropertyReference(order) : null;
   const focus = order?.review_focus ? humanReviewFocusLabel(order.review_focus) : null;
+  const status = order ? customerReportStatus(order) : null;
+  const confirmed = status === "paid" || status === "processing" || status === "ready";
 
   return (
     <section className="mt-7 overflow-hidden rounded-[2rem] border border-emerald-500/25 bg-white shadow-soft">
       <div className="grid lg:grid-cols-[minmax(0,1.1fr)_minmax(19rem,0.9fr)]">
         <div className="bg-[#0D1B2A] p-6 text-white sm:p-8">
           <div className="inline-flex items-center gap-2 rounded-full border border-emerald-300/20 bg-emerald-400/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-200">
-            <CheckCircle2 className="h-3.5 w-3.5" /> Payment status
+            {confirmed ? <CheckCircle2 className="h-4 w-4" /> : <Clock3 className="h-4 w-4" />} Payment status
           </div>
           <h2 className="mt-4 text-3xl font-semibold tracking-tight">
             Check your payment and investigation status.
@@ -255,26 +292,37 @@ function PaymentReceivedPanel({ order, loading }: { order: ReportOrder | null; l
           <p className="mt-3 max-w-2xl text-sm leading-7 text-white/70">
             Your recorded orders below show the payment and investigation status for this account. Returning from checkout alone does not confirm a new payment.
           </p>
-          <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.06] p-4">
+          <div role="status" aria-live="polite" className="mt-5 rounded-2xl border border-white/10 bg-white/[0.06] p-4 text-base leading-6">
             {loading ? (
-              <div className="text-sm text-white/65">Confirming the new order in your account…</div>
-            ) : order ? (
+              <p>Checking your account for this order…</p>
+            ) : order && confirmed ? (
               <>
-                <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-white/45">
-                  Most recent recorded investigation
-                </div>
-                <div className="mt-1 text-sm font-semibold text-white">{propertyReference}</div>
-                <div className="mt-1 text-xs text-white/58">
-                  {focus ?? DONE_FOR_YOU_INVESTIGATION_NAME} · R
-                  {(order.price_cents / 100).toFixed(0)} · {customerReportStatus(order)}
-                </div>
+                <p className="font-semibold text-emerald-200">
+                  {!isTestOrder(order)
+                    ? "Payment recorded · R999" : "Test order · no live payment"}
+                </p>
+                <p className="mt-2 break-words font-semibold">{propertyReference}</p>
+                <p className="mt-1 text-sm text-white/85">{focus ?? DONE_FOR_YOU_INVESTIGATION_NAME} · {formatOrderReference(order.id)}</p>
+                <p className="mt-2">{status === "ready" ? "Your report is ready." : status === "processing" ? "Your investigation is underway." : "Your order is in the review queue."}</p>
+                {status === "ready" && (
+                  <button type="button" onClick={() => onOpen(order.id)} className="mt-3 min-h-12 rounded-xl bg-orange-400 px-4 font-semibold text-slate-950">
+                    Open this report
+                  </button>
+                )}
               </>
             ) : (
-              <div className="text-sm text-white/65">
-                No recorded order is available yet. Refresh My Reports once to check for payment confirmation before contacting support.
-              </div>
+              <>
+                <p className="font-semibold text-amber-200">
+                  {order ? "Your order needs a status check." : hasOtherOrders ? "We could not match this checkout to an order." : "No recorded order is available yet."}
+                </p>
+                <p className="mt-2">If you paid, do not pay again. Check your Stripe receipt and make sure you are signed in to the account you used. Earlier orders may still appear below.</p>
+                <Link to="/contact" className="mt-2 inline-flex min-h-11 items-center font-semibold underline">Contact Easy Erf for help</Link>
+              </>
             )}
           </div>
+          <button type="button" disabled={loading} onClick={onRefresh} className="mt-4 min-h-12 rounded-xl bg-white px-5 font-semibold text-slate-950 disabled:opacity-60">
+            {loading ? "Checking…" : "Check status again"}
+          </button>
         </div>
 
         <div className="p-6 sm:p-8">
@@ -406,7 +454,7 @@ function FinishedReportCard({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <StatusBadge status="ready" label="Finished" />
-          <h3 className="mt-3 text-lg font-semibold text-[#0D1B2A]">{propertyReference}</h3>
+          <h3 className="mt-3 break-words text-lg font-semibold text-[#0D1B2A]">{propertyReference}</h3>
           <p className="mt-1 text-xs text-[#64748B]">
             {order.review_focus
               ? humanReviewFocusLabel(order.review_focus)
@@ -458,7 +506,7 @@ function OpenedReport({
       </button>
       <div className="mb-4 rounded-2xl border border-[#D9E6F2] bg-[#F7FBFF] px-4 py-3 text-xs leading-5 text-[#64748B]">
         <span className="font-semibold text-[#0D1B2A]">
-          Separate paid order · {formatOrderReference(order.id)}
+          {isTestOrder(order) ? "Test order" : "Separate paid order"} · {formatOrderReference(order.id)}
         </span>{" "}
         · Ordered {formatReportDate(order.created_at)}. {report.kind === "structured"
           ? "This order opens as an interactive web report. Any attached PDF is a secondary export."
@@ -483,6 +531,8 @@ function CustomerOrderCard({
   contentOverride?: HumanReviewReportContent;
 }) {
   const [downloading, setDownloading] = useState(false);
+  const downloadGeneration = useRef(0);
+  useEffect(() => () => { downloadGeneration.current++; }, [order.user_id, order.id]);
   const status = orderStatus(order);
   const propertyReference = orderPropertyReference(order);
   const legacyRequest = payloadText(order.payload, "investigationRequest");
@@ -493,10 +543,12 @@ function CustomerOrderCard({
       toast.error("The completed PDF export is not attached yet.");
       return;
     }
+    const generation = ++downloadGeneration.current;
     setDownloading(true);
     const { data, error } = await supabase.storage
       .from("erf-files")
       .createSignedUrl(order.pdf_storage_path, 300, { download: true });
+    if (generation !== downloadGeneration.current) return;
     setDownloading(false);
     if (error || !data?.signedUrl) {
       toast.error(error?.message ?? "Could not create a secure report download.");
@@ -551,9 +603,9 @@ function CustomerOrderCard({
   return (
     <article className="rounded-[2rem] border border-[#0D1B2A]/10 bg-white p-5 shadow-soft sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <StatusBadge status={status} />
-          <h2 className="mt-3 text-lg font-semibold text-[#0D1B2A]">{propertyReference}</h2>
+          <h2 className="mt-3 break-words text-lg font-semibold text-[#0D1B2A]">{propertyReference}</h2>
           <p className="mt-1 text-xs text-[#64748B]">
             {order.review_focus
               ? humanReviewFocusLabel(order.review_focus)
@@ -604,7 +656,7 @@ function CustomerOrderCard({
       {status === "paid" ? (
         <div className="mt-4 rounded-2xl border border-[#FF6A00]/20 bg-[#FFF7ED] p-4 text-xs leading-5 text-[#0D1B2A]">
           <div className="font-semibold">
-            Payment is confirmed and this property is waiting for Easy Erf to start the investigation.
+            {isTestOrder(order) ? "Test order · no live payment" : "Payment is confirmed and this property is waiting for Easy Erf to start the investigation."}
           </div>
           <p className="mt-1 text-[#64748B]">
             Current early-access target: about 3 business days. You do not need to resubmit anything.
@@ -679,6 +731,11 @@ function orderStatus(order: ReportOrder) {
   return customerReportStatus(order);
 }
 
+function isTestOrder(order: ReportOrder) {
+  return typeof order.payload === "object" && order.payload !== null &&
+    "livemode" in order.payload && order.payload.livemode === false;
+}
+
 function orderPropertyReference(order: ReportOrder) {
   return (
     payloadText(order.payload, "propertyReference") ??
@@ -695,7 +752,9 @@ function payloadText(payload: unknown, key: string): string | null {
 
 function readSelectedReportId() {
   if (typeof window === "undefined") return null;
-  const reportId = new URLSearchParams(window.location.search).get("report");
+  const query = new URLSearchParams(window.location.search);
+  if (query.getAll("report").length > 1) return "";
+  const reportId = query.get("report");
   return reportId === null ? null : reportId.trim().toLowerCase();
 }
 
@@ -705,8 +764,8 @@ function formatOrderReference(orderId: string) {
 }
 
 function finishedDeliveryLabel(report: FinishedCustomerReport<ReportOrder>) {
-  if (report.kind === "structured") return "Interactive web report";
-  return report.order.pdf_storage_path ? "PDF report" : "Completed order record";
+  if (isTestOrder(report.order)) return "Test order · no live payment";
+  return report.kind === "structured" ? "Interactive web report" : "Open for report details";
 }
 
 function formatReportDate(value: string | null) {

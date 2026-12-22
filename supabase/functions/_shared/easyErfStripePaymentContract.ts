@@ -3,6 +3,19 @@ export const EASY_ERF_R999_CURRENCY = "zar";
 export const EASY_ERF_PROPERTY_REFERENCE_FIELD_KEY = "property_reference";
 export const EASY_ERF_INVESTIGATION_REQUEST_FIELD_KEY = "investigation_request";
 
+// Same narrow map identifiers on both sides of a new checkout. A syntactically
+// valid key is not proof of ownership, title or a match to a saved file.
+export function checkoutParcelNumbers(id: string) {
+  const match = /^csg:lpi:[a-z]\d{7}(\d{8})(\d{5})$/i.exec(id)
+    ?? /^csg:parcel-key:e\d{3}[a-z]\d{7}(\d{8})\d{6}$/i.exec(id);
+  if (!match || Number(match[1]) === 0) return null;
+  return { erf: Number(match[1]), portion: match[2] === undefined ? null : Number(match[2]) };
+}
+
+export function isConfirmedParcelId(value: unknown): value is string {
+  return typeof value === "string" && checkoutParcelNumbers(value.trim()) !== null;
+}
+
 const MAX_STRIPE_TEXT_LENGTH = 255;
 
 type UnknownRecord = Record<string, unknown>;

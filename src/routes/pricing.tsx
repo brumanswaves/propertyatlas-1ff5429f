@@ -32,16 +32,8 @@ import {
   type HumanReviewIntendedUse,
 } from "@/lib/humanReview/scope";
 
-// Format gate for new checkout briefs only. Never infer ownership, existence,
-// the registered area or title from this value. Existing orders keep their IDs.
-function isConfirmedParcelId(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const id = value.trim();
-  const match =
-    /^csg:lpi:[a-z]\d{7}(\d{8})\d{5}$/i.exec(id) ??
-    /^csg:parcel-key:e\d{3}[a-z]\d{7}(\d{8})\d{6}$/i.exec(id);
-  return Boolean(match && Number(match[1]) > 0);
-}
+import { isConfirmedParcelId } from "../../supabase/functions/_shared/easyErfStripePaymentContract";
+import { rememberCheckout } from "@/lib/humanReview/checkoutReturn";
 
 export const Route = createFileRoute("/pricing")({
   head: () => ({
@@ -90,6 +82,7 @@ function PricingPage() {
   const [handoffError, setHandoffError] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [plotNeedsSaving, setPlotNeedsSaving] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
   const invalidateCheckout = useCallback(() => {
@@ -98,6 +91,7 @@ function PricingPage() {
     lifetime.pending = false;
     if (lifetime.active) {
       setCheckoutLoading(false);
+      setPlotNeedsSaving(false);
       setCheckoutError(null);
     }
   }, []);
@@ -259,6 +253,7 @@ function PricingPage() {
       authOwner.current === initiatingOwner;
     stage("checkout_start");
     setCheckoutLoading(true);
+    setPlotNeedsSaving(false);
     setCheckoutError(null);
 
     try {
@@ -298,19 +293,23 @@ function PricingPage() {
       ) {
         // FunctionsHttpError keeps the server's useful explanation in its response.
         // Do not replace it with the SDK's generic non-2xx status message.
+        let missingPlot = data?.code === "PLOT_NOT_CONFIRMED";
         let checkoutMessage = typeof data?.error === "string" ? data.error : null;
         if (!checkoutMessage && error?.context instanceof Response) {
           const failure = await error.context.json().catch(() => null);
           if (!isCurrent()) return;
+          missingPlot = failure?.code === "PLOT_NOT_CONFIRMED";
           if (typeof failure?.error === "string") checkoutMessage = failure.error;
         }
+        setPlotNeedsSaving(missingPlot);
         throw new Error(checkoutMessage ?? "Secure checkout is unavailable. Please try again.");
       }
 
       const url = new URL(data.url);
-      if (url.protocol !== "https:" || url.hostname !== "buy.stripe.com") {
+      if (url.protocol !== "https:" || url.hostname !== "buy.stripe.com" || url.port || url.username || url.password) {
         throw new Error("Secure checkout returned an invalid destination.");
       }
+      rememberCheckout(initiatingOwner, parcelId, checkoutMode, data.reviewRequestId, url);
       window.location.assign(url.toString());
     } catch (error) {
       if (isCurrent()) {
@@ -645,7 +644,14 @@ function PricingPage() {
                 </p>
               ) : null}
               {checkoutError ? (
-                <p className="mt-2 text-xs font-medium text-destructive">{checkoutError}</p>
+                <div role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-medium leading-6 text-red-900">
+                  {checkoutError}
+                  {plotNeedsSaving && parcelId && (
+                    <a className="mt-2 flex min-h-11 items-center font-semibold underline" href={`/?officialParcel=${encodeURIComponent(parcelId)}&fromSaved=1`}>
+                      Return to the selected plot
+                    </a>
+                  )}
+                </div>
               ) : null}
               {checkoutError === SIGN_IN_REQUIRED_MESSAGE ? (
                 <a

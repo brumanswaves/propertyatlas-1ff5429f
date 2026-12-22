@@ -10,6 +10,7 @@ const server = await createServer({
   });
  }}],
  resolve: {alias: [
+  {find: "@/lib/buyerJourney", replacement: resolve("scripts/fixtures/checkout-race-journey.ts")},
   {find: "@/integrations/supabase/client", replacement: resolve("scripts/fixtures/checkout-race-auth.ts")},
   {find: "@/components/layout/TopNav", replacement: resolve("scripts/fixtures/checkout-race-shell.tsx")},
   {find: "@/components/layout/Footer", replacement: resolve("scripts/fixtures/checkout-race-shell.tsx")},
