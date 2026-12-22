@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.108.0";
 import Stripe from "npm:stripe@22.6.0";
 
-import { readPilot, matchesPilotPrice } from "../_shared/easyErfR999Pilot.ts";
+import { readPilot, publicCatalog, matchesPilotPrice } from "../_shared/easyErfR999Pilot.ts";
 import { parseAcceptedPaymentLinkIds } from "../_shared/easyErfStripePaymentContract.ts";
 import {
   buildEasyErfR999LaunchReadiness,
@@ -114,7 +114,11 @@ Deno.serve(async (request: Request) => {
     Deno.env.get("EASY_ERF_R999_PAYMENT_LINK_IDS"),
   );
 
-  const pilot = readPilot(Deno.env.get("EASY_ERF_R999_PILOT"), acceptedPaymentLinkIds);
+  const privateConfig = Deno.env.get("EASY_ERF_R999_PILOT");
+  const publicPrice = Deno.env.get("EASY_ERF_R999_PUBLIC_PRICE_ID");
+  const catalog = publicPrice
+    ? publicCatalog(publicPrice, privateConfig, acceptedPaymentLinkIds)
+    : readPilot(privateConfig, acceptedPaymentLinkIds);
   const environment = {
     checkoutMode,
     liveArmed,
@@ -175,8 +179,8 @@ Deno.serve(async (request: Request) => {
             inspection.inactivePriceSource = true;
             inspection.contractValid =
               inspection.contractValid &&
-              !!pilot &&
-              matchesPilotPrice(pilot, link, lineItems.data[0]?.price, EASY_ERF_R999_RETURN_URL);
+              !!catalog &&
+              matchesPilotPrice(catalog, link, lineItems.data[0]?.price, EASY_ERF_R999_RETURN_URL);
           }
 
           const currentScore =
@@ -233,5 +237,6 @@ Deno.serve(async (request: Request) => {
     observedAt: new Date().toISOString(),
     requestId,
     ...readiness,
+    checkoutAccess: !catalog ? "closed" : publicPrice ? "public" : "private",
   });
 });

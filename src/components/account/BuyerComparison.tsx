@@ -1,4 +1,4 @@
-import { ordersOpen } from "@/lib/buyerJourney";
+import { useOrdersOpen } from "@/lib/buyerJourney";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import {
   areaText,
@@ -137,6 +137,7 @@ export function BuyerComparison({
   sizeChecks: string[];
   onConflict: (ids: string[]) => void;
 }) {
+  const openForOrders = useOrdersOpen();
   // This component is keyed by owner + both bookmark identities and timestamps.
   const initial = useRef(pair);
   const [files, setFiles] = useState<Evidence[]>([undefined, undefined]);
@@ -551,7 +552,7 @@ export function BuyerComparison({
           <p className="mb-3 rounded-xl bg-slate-50 p-3 text-sm leading-5">
             Want help checking the evidence? Choose <b>Investigate A</b> or <b>Investigate B</b> to
             see the R999 human review option or continue yourself.
-            {!ordersOpen() && " Paid orders are closed."}
+            {!openForOrders && " Paid orders are closed."}
           </p>
           <BuyerQuestions key={questions} text={questions} />
           {row("Parcel reference", (p) => (

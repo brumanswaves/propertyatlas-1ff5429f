@@ -375,15 +375,15 @@ export function buildEasyErfR999LaunchReadiness(input: {
     check(
       "accepted-payment-link",
       paymentLink?.inactivePriceSource
-        ? "R999 price for private checkout"
+        ? "R999 price for hosted checkout"
         : "Accepted R999 Payment Link",
       environment.acceptedPaymentLinkCount > 0 && paymentLink?.contractValid === true
         ? "pass"
         : "fail",
       paymentLink?.inactivePriceSource
         ? paymentLink.contractValid
-          ? "The shared link is inactive. Private checkout uses the fixed R999 price. This check does not open payment."
-          : "Keep the shared link inactive and verify the exact invitation, return page and R999 price."
+          ? "The shared link is inactive. Hosted checkout uses the fixed R999 price. This check does not open payment."
+          : "Keep the shared link inactive and verify the checkout access setting, return page and R999 price."
         : paymentLink?.contractValid
           ? `${environment.acceptedPaymentLinkCount} accepted Payment Link ID${environment.acceptedPaymentLinkCount === 1 ? " is" : "s are"} configured; a link matches a fixed one-time R999 ZAR total without tax, discounts, shipping, upsells or adjustable amounts in the expected mode.`
           : environment.acceptedPaymentLinkCount === 0

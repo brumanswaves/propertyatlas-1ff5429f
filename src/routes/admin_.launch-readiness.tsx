@@ -42,6 +42,7 @@ type LaunchReadinessResponse = {
     | "live_armed_blocked"
     | "live_armed_preflight_passed";
   checkoutMode: "test" | "live" | "invalid";
+  checkoutAccess?: "closed" | "public" | "private";
   liveArmed: boolean;
   liveCheckoutGateOpen: boolean;
   inspectablePreflightPassed: boolean;
@@ -161,7 +162,13 @@ function FounderLaunchReadiness() {
               <Metric
                 label="Arming flag"
                 value={readiness.liveArmed ? "ON" : "OFF"}
-                detail={readiness.liveArmed ? "Live gate may be open" : "Required during preflight"}
+                detail={
+                  readiness.checkoutAccess === "public"
+                    ? "Public · verified accounts with a saved plot"
+                    : readiness.checkoutAccess === "private"
+                      ? "Private invitation only"
+                      : "No confirmed access setting"
+                }
                 danger={readiness.liveArmed}
               />
               <Metric
@@ -235,8 +242,8 @@ function ReadinessBanner({ readiness }: { readiness: LaunchReadinessResponse }) 
           <div>
             <h2 className="text-lg font-semibold text-rose-950">Live payment settings are on</h2>
             <p className="mt-2 text-sm leading-6 text-rose-800">
-              Check the private invitation window and any open Stripe payment page. Turning off new
-              invitations does not cancel a page that was already issued.
+              Check which customers can order and any open Stripe payment pages. Closing checkout
+              prevents new sessions. An existing payment page stays valid until it expires.
             </p>
           </div>
         </div>
@@ -254,8 +261,9 @@ function ReadinessBanner({ readiness }: { readiness: LaunchReadinessResponse }) 
               Configuration checks passed with payments off
             </h2>
             <p className="mt-2 text-sm leading-6 text-emerald-800">
-              Confirm the signed event receipt and the approved customer before starting a single
-              purchase.
+              {readiness.checkoutAccess === "public"
+                ? "Verify signed payment notifications and reviewer availability before opening public sales. Customers can then order for a saved plot without an invitation."
+                : "Confirm the signed event receipt and the approved customer before starting a single purchase."}
             </p>
           </div>
         </div>

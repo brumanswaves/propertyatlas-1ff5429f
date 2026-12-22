@@ -1,4 +1,4 @@
-import { ordersOpen } from "@/lib/buyerJourney";
+import { useOrdersOpen } from "@/lib/buyerJourney";
 import { ArrowRight, CheckCircle2, ShieldCheck } from "lucide-react";
 import {
   DONE_FOR_YOU_INVESTIGATION_NAME,
@@ -218,12 +218,13 @@ export function HumanReviewTakeoverCard({
   compact?: boolean;
   onPrepare?: () => Promise<void>;
 }) {
+  const openForOrders = useOrdersOpen();
   const hasConfirmedParcel = Boolean(parcelId?.trim());
   const href = hasConfirmedParcel
     ? buildHumanReviewHref({ parcelId, propertyReference, source })
     : "/";
 
-  if (!ordersOpen() && hasConfirmedParcel) {
+  if (!openForOrders && hasConfirmedParcel) {
     return (
       <aside
         data-done-for-you-prominent

@@ -113,7 +113,6 @@ describe("PropertyFirstRead", () => {
         }
       />,
     );
-    expect(buyerJourney.ordersOpen()).toBe(false);
     expect(markup).toContain("Paid orders are closed.");
     expect(markup).toContain('href="/pricing"');
     expect(markup).not.toContain("Investigate it for me · R999");
@@ -122,7 +121,7 @@ describe("PropertyFirstRead", () => {
   });
 
   it("offers Done-for-You inside the property hero before evidence without starting self-service", (context) => {
-    const simulated = vi.spyOn(buyerJourney, "ordersOpen").mockReturnValue(true);
+    const simulated = vi.spyOn(buyerJourney, "useOrdersOpen").mockReturnValue(true);
     context.onTestFinished(() => simulated.mockRestore());
     const input = props();
     const markup = renderToStaticMarkup(

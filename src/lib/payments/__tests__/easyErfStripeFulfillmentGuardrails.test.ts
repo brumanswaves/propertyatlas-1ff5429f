@@ -164,8 +164,8 @@ describe("Easy Erf payment operations surfaces", () => {
 
   it("resolves only a verified R999 Stripe link in the explicitly approved launch mode", () => {
     expect(pricing).toContain('supabase.functions.invoke("easy-erf-r999-checkout", {');
-    expect(pricing).toContain('(checkoutMode !== "test" && checkoutMode !== "live")');
-    expect(pricing).toContain('url.hostname !== "buy.stripe.com"');
+    expect(pricing).toContain('checkoutMode !== "live"');
+    expect(pricing).toContain('url.hostname !== "checkout.stripe.com"');
     expect(checkout).toContain("bearerToken(request)");
     expect(checkout).toContain("admin.auth.getUser(token)");
     expect(checkout).toContain("EASY_ERF_R999_PAYMENT_LINK_IDS");

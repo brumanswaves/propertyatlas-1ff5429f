@@ -32,9 +32,10 @@ const user = (id) => ({
 const valid = {
   data: {
     ok: true,
-    mode: "test",
+    mode: "live",
+    sessionId: "cs_live_mockOnly",
     reviewRequestId: "22222222-2222-4222-8222-222222222222",
-    url: "https://buy.stripe.com/synthetic-local-only?client_reference_id=22222222-2222-4222-8222-222222222222",
+    url: "https://checkout.stripe.com/c/pay/cs_live_mockOnly#fixture",
   },
   error: null,
 };
@@ -142,8 +143,13 @@ try {
         const calls = await page.evaluate(() => window.checkoutFixture.calls);
         assert.equal(calls.length, phase === "auth" ? 0 : 1);
         if (change === "switch" || change === "logout" || change === "ABA") {
-          assert.equal(await page.locator("textarea").inputValue(), "");
-          assert.equal(await page.getByRole("checkbox").isChecked(), false);
+          if (change === "logout") {
+            assert.equal(await page.locator("textarea").count(), 0);
+            await page.getByText("Sign in or create an account to order").waitFor();
+          } else {
+            assert.equal(await page.locator("textarea").inputValue(), "");
+            assert.equal(await page.getByRole("checkbox").isChecked(), false);
+          }
         }
         if (change === "departure")
           await page.getByRole("heading", { name: "Synthetic destination" }).waitFor();
@@ -278,14 +284,14 @@ try {
       assert.equal(await page.getByText("Synthetic late error", { exact: true }).count(), 0);
     },
   );
-  await check("different checkout reference blocks handoff", async () => {
+  await check("different hosted session blocks handoff", async () => {
     await prepare();
     await hold("checkout");
     const before = redirects;
     await button().click();
     await gate("checkout");
     await release("checkout", 0, {
-      data: { ...valid.data, reviewRequestId: "33333333-3333-4333-8333-333333333333" },
+      data: { ...valid.data, sessionId: "cs_live_unrelated" },
     });
     await page.getByText(/We could not match this checkout/).waitFor();
     assert.equal(redirects, before);
@@ -328,6 +334,29 @@ try {
   }
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
+    await check(
+      width + "px: public buyer confirms saved plot, opens checkout once without an invitation",
+      async () => {
+        await page.goto(base + "/pricing?parcelId=" + parcel + "&propertyReference=Wrong+Town+999");
+        await page.getByText("Erf 42 · Portion 0", { exact: true }).waitFor();
+        assert.equal(await page.getByText(/Wrong Town|Private invitation/).count(), 0);
+        assert.equal(await button().isDisabled(), true);
+        await page.getByRole("button", { name: /Overall Property Check/ }).click();
+        await page.getByRole("checkbox").check();
+        await hold("checkout");
+        await button().click();
+        await gate("checkout");
+        const calls = await page.evaluate(() => window.checkoutFixture.calls);
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].args.body.parcelId, parcel);
+        assert.equal(calls[0].args.body.propertyReferenceHint, "Erf 42 · Portion 0");
+        assert.equal(calls[0].args.body.scopeAcknowledged, true);
+        const before = redirects;
+        await page.evaluate((v) => window.checkoutFixture.release("checkout", 0, v), valid);
+        await page.getByRole("heading", { name: "Synthetic checkout destination" }).waitFor();
+        assert.equal(redirects, before + 1);
+      },
+    );
     for (const path of ["c", "g"]) {
       await check(
         width +
@@ -384,7 +413,7 @@ try {
     "private checkout rejects a shared link or a mismatched Session before navigation",
     async () => {
       for (const url of [
-        valid.data.url,
+        "https://buy.stripe.com/synthetic-local-only",
         "https://checkout.stripe.com/c/pay/cs_live_other",
         "https://checkout.stripe.com/g/pay/cs_live_other",
         "https://checkout.stripe.com/g/pay/cs_live_mockOnly?unexpected=1",

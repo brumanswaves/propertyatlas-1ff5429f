@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 // Ephemeral QA hook. No network, stable identifier, URL, query, account or document.
 const stages = [
   "visit",
@@ -21,7 +23,38 @@ export function stage(name: BuyerStage) {
 }
 
 // This can only hide checkout. Server-side arming, eligibility and payment checks remain mandatory.
-export function ordersOpen() {
-  // Private phone test. No host setting may open checkout.
-  return false;
+let pending: Promise<boolean> | undefined;
+
+function readAvailability() {
+  pending ??= import("@/integrations/supabase/client")
+    .then(async ({ supabase }) => {
+      const { data, error } = await supabase.functions.invoke("easy-erf-r999-checkout", {
+        body: { action: "public_status" },
+      });
+      return !error && data?.ok === true && data.available === true;
+    })
+    .catch(() => false)
+    .finally(() => {
+      pending = undefined;
+    });
+  return pending;
+}
+
+export function useOrdersOpen(): boolean {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      void readAvailability().then((value) => {
+        if (active) setOpen(value);
+      });
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+  return open;
 }

@@ -4,12 +4,15 @@ import Stripe from "npm:stripe@22.6.0";
 import { validateHumanReviewCheckoutRequest } from "../_shared/easyErfHumanReviewContract.ts";
 import {
   readPilot,
+  publicCatalog,
+  publicHostedOffer,
   withinPilot,
   matchesPilotPrice,
   hostedOffer,
 } from "../_shared/easyErfR999Pilot.ts";
 import {
   EASY_ERF_R999_RETURN_URL,
+  classifyEasyErfStripeKey,
   inspectEasyErfPaymentLink,
 } from "../_shared/easyErfR999LaunchReadiness.ts";
 import {
@@ -67,19 +70,34 @@ Deno.serve(async (request: Request) => {
     return json({ ok: false, error: "Choose a Human Review focus before checkout." }, 400);
   }
 
+  const checkoutMode = resolveCheckoutMode();
+  const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY")?.trim();
+  const acceptedIds = parseAcceptedPaymentLinkIds(Deno.env.get("EASY_ERF_R999_PAYMENT_LINK_IDS"));
+  const privateConfig = Deno.env.get("EASY_ERF_R999_PILOT");
+  const publicPrice = Deno.env.get("EASY_ERF_R999_PUBLIC_PRICE_ID");
+  const publicSale =
+    checkoutMode === "live" &&
+    liveCheckoutIsArmed() &&
+    classifyEasyErfStripeKey(stripeSecretKey) === "live" &&
+    Deno.env.get("STRIPE_WEBHOOK_SECRET")?.trim()
+      ? publicCatalog(publicPrice, privateConfig, acceptedIds)
+      : null;
   // An availability request can never be upgraded into a purchase by including
   // brief fields. Keep it separate from scope acknowledgement and all writes.
-  let inquiry: { parcelId: string } | null = null;
+  let inquiry: { parcelId: string; publicSale: boolean } | null = null;
   if (body !== null && typeof body === "object" && "action" in body) {
+    if (body.action === "public_status" && Object.keys(body).length === 1) {
+      return json({ ok: true, available: Boolean(publicSale) });
+    }
     if (
-      body.action !== "pilot_availability" ||
+      (body.action !== "pilot_availability" && body.action !== "public_availability") ||
       !("parcelId" in body) ||
       Object.keys(body).length !== 2 ||
       !isConfirmedParcelId(body.parcelId)
     ) {
       return json({ ok: false, error: "Invalid availability request." }, 400);
     }
-    inquiry = { parcelId: body.parcelId };
+    inquiry = { parcelId: body.parcelId, publicSale: body.action === "public_availability" };
   }
   const validation = inquiry
     ? { ok: true as const, request: inquiry }
@@ -102,8 +120,7 @@ Deno.serve(async (request: Request) => {
   const closed = () =>
     inquiry
       ? json({ ok: true, available: false })
-      : json({ ok: false, error: "This private checkout is closed. No payment was started." }, 403);
-  const checkoutMode = resolveCheckoutMode();
+      : json({ ok: false, error: "This checkout is closed. No payment was started." }, 403);
   if (inquiry && (checkoutMode !== "live" || !liveCheckoutIsArmed())) return closed();
   if (!checkoutMode) {
     return json({ ok: false, error: "Human Review checkout mode is invalid." }, 503);
@@ -112,18 +129,20 @@ Deno.serve(async (request: Request) => {
     return json({ ok: false, error: "Live Human Review checkout is not enabled." }, 503);
   }
 
-  const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY")?.trim();
   const supabaseUrl = Deno.env.get("SUPABASE_URL")?.trim();
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY")?.trim();
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
-  const acceptedIds = parseAcceptedPaymentLinkIds(Deno.env.get("EASY_ERF_R999_PAYMENT_LINK_IDS"));
   if (!stripeSecretKey || !supabaseUrl || !anonKey || !serviceRoleKey || acceptedIds.size === 0) {
     return json({ ok: false, error: "Human Review checkout is not configured." }, 503);
   }
 
   const pilot =
-    checkoutMode === "live" ? readPilot(Deno.env.get("EASY_ERF_R999_PILOT"), acceptedIds) : null;
-  if (checkoutMode === "live" && (!pilot || !withinPilot(pilot, Date.now()))) return closed();
+    checkoutMode === "live" && !publicPrice ? readPilot(privateConfig, acceptedIds) : null;
+  const catalog = publicSale ?? pilot;
+  if (publicPrice && !publicSale) return closed();
+  if (inquiry && inquiry.publicSale !== Boolean(publicSale)) return closed();
+  if (checkoutMode === "live" && (!catalog || (pilot && !withinPilot(pilot, Date.now()))))
+    return closed();
 
   const token = bearerToken(request);
   if (!token) {
@@ -139,6 +158,16 @@ Deno.serve(async (request: Request) => {
     return json({ ok: false, error: "Sign in before starting Human Review checkout." }, 401);
   }
 
+  if (publicSale && (!user.email?.trim() || !user.email_confirmed_at)) {
+    return json(
+      {
+        ok: false,
+        code: "EMAIL_UNCONFIRMED",
+        error: "Confirm your email address before ordering.",
+      },
+      403,
+    );
+  }
   if (
     pilot &&
     (pilot.ownerId !== user.id ||
@@ -201,6 +230,15 @@ Deno.serve(async (request: Request) => {
   const propertyReference =
     "Erf " + numbers.erf + " · Portion " + Number(saved.portion) + " · " + confirmedParcelId;
 
+  if (publicSale && inquiry) {
+    return json({
+      ok: true,
+      available: true,
+      ownerId: user.id,
+      parcelId: confirmedParcelId,
+      property: propertyReference,
+    });
+  }
   if (pilot) {
     if (Number(saved.portion) !== pilot.portion) return closed();
     const { data: used, error: lookupFailed } = await admin
@@ -248,14 +286,14 @@ Deno.serve(async (request: Request) => {
           lineItems.data,
           expectedLivemode,
           lineItems.has_more === false,
-          pilot ? "inactive_price_source" : "payment_link",
+          catalog ? "inactive_price_source" : "payment_link",
         ).contractValid
       )
         continue;
 
       if (
-        pilot &&
-        !matchesPilotPrice(pilot, link, lineItems.data[0]?.price, EASY_ERF_R999_RETURN_URL)
+        catalog &&
+        !matchesPilotPrice(catalog, link, lineItems.data[0]?.price, EASY_ERF_R999_RETURN_URL)
       )
         continue;
 
@@ -287,25 +325,121 @@ Deno.serve(async (request: Request) => {
   }
 
   if (pilot && !withinPilot(pilot, Date.now())) return closed();
-  // The pre-assigned random request UUID is the table's primary key. Two tabs
-  // can both pass the read above, but only one insert may return a handoff.
-  const { data: requestRow, error: requestError } = await admin
-    .from("human_review_requests")
-    .insert({
-      ...(pilot ? { id: pilot.requestId } : {}),
-      user_id: user.id,
-      parcel_id: confirmedParcelId,
-      property_reference_hint: propertyReference,
-      focus: brief.focus,
-      intended_use: brief.intendedUse,
-      context: brief.context,
-      source_surface: brief.sourceSurface,
-      scope_acknowledged_at: new Date().toISOString(),
-      status: "checkout_started",
-    })
-    .select("id")
-    .single();
+  // The database allocates a fresh UUID for each public order and serializes
+  // contenders for the same account and parcel before any Stripe session exists.
+  const reserve = () =>
+    admin
+      .from("human_review_requests")
+      .insert({
+        ...(pilot ? { id: pilot.requestId } : {}),
+        ...(publicSale ? { public_checkout_link_id: publicSale.linkId } : {}),
+        user_id: user.id,
+        parcel_id: confirmedParcelId,
+        property_reference_hint: propertyReference,
+        focus: brief.focus,
+        intended_use: brief.intendedUse,
+        context: brief.context,
+        source_surface: brief.sourceSurface,
+        scope_acknowledged_at: new Date().toISOString(),
+        status: "checkout_started",
+      })
+      .select("id")
+      .single();
 
+  let reservation = await reserve();
+  if (publicSale && reservation.error?.code === "23505") {
+    const conflict = () =>
+      json(
+        {
+          ok: false,
+          error:
+            "Checkout is already in progress. Finish in the original Stripe tab or try again after 31 minutes. If you paid, check Done-for-You Reports.",
+        },
+        409,
+      );
+    const { data: previous, error } = await admin
+      .from("human_review_requests")
+      .select(
+        "id,status,stripe_checkout_session_id,stripe_checkout_price_id,created_at,focus,intended_use,context,property_reference_hint",
+      )
+      .eq("user_id", user.id)
+      .ilike("parcel_id", confirmedParcelId)
+      .not("public_checkout_link_id", "is", null)
+      .in("status", ["checkout_started", "paid"])
+      .maybeSingle();
+    if (error || !previous) return conflict();
+    if (previous.status === "paid")
+      return json(
+        {
+          ok: false,
+          error:
+            "You already paid for this investigation. Open Done-for-You Reports to follow its progress.",
+        },
+        409,
+      );
+    const oldId = previous.stripe_checkout_session_id;
+    if (oldId) {
+      try {
+        const prior = await stripe.checkout.sessions.retrieve(oldId);
+        if (
+          prior.id !== oldId ||
+          prior.livemode !== true ||
+          prior.client_reference_id !== previous.id ||
+          prior.metadata?.offer !== publicHostedOffer ||
+          prior.metadata.price !== previous.stripe_checkout_price_id ||
+          prior.payment_status !== "unpaid"
+        )
+          return conflict();
+        // Reopen only the exact unchanged, previously verified and bound checkout.
+        if (
+          prior.status === "open" &&
+          prior.expires_at > Date.now() / 1000 &&
+          previous.property_reference_hint === propertyReference &&
+          previous.focus === brief.focus &&
+          previous.intended_use === brief.intendedUse &&
+          previous.context === brief.context &&
+          prior.metadata.price === publicSale.priceId &&
+          prior.mode === "payment" &&
+          prior.payment_link === null &&
+          prior.currency === "zar" &&
+          prior.amount_total === 99900 &&
+          prior.amount_subtotal === 99900 &&
+          prior.success_url === EASY_ERF_R999_RETURN_URL &&
+          isLiveHostedCheckoutUrl(prior.url, prior.id)
+        ) {
+          return json({
+            ok: true,
+            mode: "live",
+            url: prior.url,
+            sessionId: prior.id,
+            reviewRequestId: previous.id,
+          });
+        }
+        if (prior.status !== "expired") return conflict();
+      } catch {
+        return conflict();
+      }
+    } else if (!(Date.parse(previous.created_at) < Date.now() - 35 * 60000)) {
+      return conflict();
+    }
+    const cancel = admin
+      .from("human_review_requests")
+      .update({ status: "cancelled" })
+      .eq("id", previous.id)
+      .eq("user_id", user.id)
+      .eq("status", "checkout_started");
+    const released = await (
+      oldId
+        ? cancel.eq("stripe_checkout_session_id", oldId)
+        : cancel.is("stripe_checkout_session_id", null)
+    )
+      .select("id")
+      .single();
+    if (released.error || released.data?.id !== previous.id) return conflict();
+    reservation = await reserve();
+    if (reservation.error?.code === "23505") return conflict();
+  }
+  const { data: requestRow, error: requestError } = reservation;
   if (pilot && requestError?.code === "23505") return closed();
   if (
     requestError ||
@@ -317,7 +451,8 @@ Deno.serve(async (request: Request) => {
 
   if (pilot && !withinPilot(pilot, Date.now())) return closed();
 
-  if (pilot) {
+  if (catalog) {
+    const offer = publicSale ? publicHostedOffer : hostedOffer;
     // A single-use hosted Session is minted only for the winner of the insert.
     // Never send an unbound URL, retry with a different key or reopen the link.
     const failure = () =>
@@ -341,9 +476,9 @@ Deno.serve(async (request: Request) => {
           automatic_tax: { enabled: false },
           allow_promotion_codes: false,
           expires_at: expires,
-          line_items: [{ price: pilot.priceId, quantity: 1 }],
+          line_items: [{ price: catalog.priceId, quantity: 1 }],
           client_reference_id: requestRow.id,
-          metadata: { offer: hostedOffer, price: pilot.priceId },
+          metadata: { offer, price: catalog.priceId },
           success_url: EASY_ERF_R999_RETURN_URL,
           cancel_url: "https://easyerf.co.za/orders",
         },
@@ -360,8 +495,8 @@ Deno.serve(async (request: Request) => {
         session.payment_status !== "unpaid" ||
         !isLiveHostedCheckoutUrl(session.url, session.id) ||
         session.client_reference_id !== requestRow.id ||
-        session.metadata?.offer !== hostedOffer ||
-        session.metadata?.price !== pilot.priceId ||
+        session.metadata?.offer !== offer ||
+        session.metadata?.price !== catalog.priceId ||
         session.amount_total !== 99900 ||
         session.amount_subtotal !== 99900 ||
         session.currency !== "zar" ||
@@ -375,14 +510,19 @@ Deno.serve(async (request: Request) => {
         session.presentment_details != null ||
         session.success_url !== EASY_ERF_R999_RETURN_URL ||
         session.expires_at !== expires ||
-        !withinPilot(pilot, session.created * 1000) ||
-        !withinPilot(pilot, Date.now())
+        (pilot
+          ? !withinPilot(pilot, session.created * 1000) || !withinPilot(pilot, Date.now())
+          : !Number.isSafeInteger(session.created) ||
+            Math.abs(session.created * 1000 - Date.now()) > 60000)
       ) {
         throw new Error("Invalid Stripe handoff");
       }
       const { data: bound, error } = await admin
         .from("human_review_requests")
-        .update({ stripe_checkout_session_id: session.id, stripe_checkout_price_id: pilot.priceId })
+        .update({
+          stripe_checkout_session_id: session.id,
+          stripe_checkout_price_id: catalog.priceId,
+        })
         .eq("id", requestRow.id)
         .eq("user_id", user.id)
         .eq("parcel_id", confirmedParcelId)
@@ -394,7 +534,7 @@ Deno.serve(async (request: Request) => {
         error ||
         bound?.id !== requestRow.id ||
         bound.stripe_checkout_session_id !== session.id ||
-        !withinPilot(pilot, Date.now())
+        (pilot && !withinPilot(pilot, Date.now()))
       )
         throw new Error("Could not bind session");
       return json({
@@ -417,10 +557,26 @@ Deno.serve(async (request: Request) => {
           console.log("hosted_checkout_expiry_needs_reconciliation");
         }
       }
+      // A failed handoff never disclosed a URL. Release only an unbound
+      // reservation. A lost database response may already have bound it.
+      if (publicSale) {
+        try {
+          await admin
+            .from("human_review_requests")
+            .update({ status: "cancelled" })
+            .eq("id", requestRow.id)
+            .eq("user_id", user.id)
+            .eq("status", "checkout_started")
+            .is("stripe_checkout_session_id", null);
+        } catch {
+          console.log("unbound_checkout_pending_cleanup");
+        }
+      }
       return failure();
     }
   }
 
+  if (checkoutMode !== "test") return closed();
   // Stripe carries only this opaque request UUID. The confirmed parcel,
   // property context and Human Review questions stay inside Easy Erf.
   verifiedUrl.searchParams.set("client_reference_id", requestRow.id);

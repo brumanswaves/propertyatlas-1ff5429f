@@ -32,6 +32,8 @@ const brief = {
   context: "Synthetic research question",
 };
 function reset() {
+  delete settings.EASY_ERF_R999_PUBLIC_PRICE_ID;
+  settings.STRIPE_SECRET_KEY = "synthetic-key";
   delete settings.EASY_ERF_R999_LIVE_ENABLED;
   delete settings.EASY_ERF_R999_PILOT;
   settings.EASY_ERF_R999_CHECKOUT_MODE = "test";
@@ -124,7 +126,15 @@ class SyntheticStripe {
   checkout = {
     sessions: {
       create: async (params, options) => {
-        const pilot = JSON.parse(settings.EASY_ERF_R999_PILOT);
+        const publicSale = Boolean(settings.EASY_ERF_R999_PUBLIC_PRICE_ID);
+        const pilot = publicSale
+          ? {
+              requestId: params.client_reference_id,
+              priceId: "price_fixture",
+              ownerId: OWNER,
+              parcelId: PARCEL,
+            }
+          : JSON.parse(settings.EASY_ERF_R999_PILOT);
         assert.equal(params.client_reference_id, pilot.requestId);
         assert.equal(options.idempotencyKey, "easy-erf-review-" + pilot.requestId);
         assert.deepEqual(JSON.parse(JSON.stringify(params.line_items)), [
@@ -138,7 +148,10 @@ class SyntheticStripe {
         assert.equal(params.automatic_tax.enabled, false);
         assert.equal(params.success_url, "https://easyerf.co.za/orders?payment=received");
         assert.equal(params.cancel_url, "https://easyerf.co.za/orders");
-        assert.equal(params.metadata.offer, "easy_erf_r999_v1");
+        assert.equal(
+          params.metadata.offer,
+          publicSale ? "easy_erf_r999_public_v1" : "easy_erf_r999_v1",
+        );
         assert.equal(params.metadata.price, pilot.priceId);
         assert.ok(!JSON.stringify(params).includes(pilot.parcelId));
         assert.ok(!JSON.stringify(params).includes(pilot.ownerId));
@@ -149,6 +162,7 @@ class SyntheticStripe {
         if (state.createError) throw Error("synthetic outage");
         return {
           ...hosted(),
+          metadata: params.metadata,
           status: "open",
           payment_status: "unpaid",
           expires_at: params.expires_at,
@@ -160,6 +174,21 @@ class SyntheticStripe {
           automatic_tax: params.automatic_tax,
           url: "https://checkout.stripe.com/c/pay/cs_live_isolatedJourney#fixture",
           ...state.sessionOverrides,
+        };
+      },
+      retrieve: async (id) => {
+        const params = state.minted[0];
+        return {
+          ...hosted(),
+          id,
+          status: "open",
+          payment_status: "unpaid",
+          metadata: params.metadata,
+          client_reference_id: params.client_reference_id,
+          expires_at: params.expires_at,
+          success_url: params.success_url,
+          url: "https://checkout.stripe.com/c/pay/cs_live_isolatedJourney#fixture",
+          ...state.prior,
         };
       },
       expire: async (id) => {
@@ -543,6 +572,12 @@ function hosted() {
     total_details: { amount_tax: 0, amount_discount: 0, amount_shipping: 0 },
   };
 }
+function preparePublic() {
+  preparePilot();
+  delete settings.EASY_ERF_R999_PILOT;
+  settings.STRIPE_SECRET_KEY = ["sk", "live", "synthetic"].join("_");
+  settings.EASY_ERF_R999_PUBLIC_PRICE_ID = "price_fixture";
+}
 function preparePilot() {
   settings.EASY_ERF_R999_CHECKOUT_MODE = "live";
   settings.EASY_ERF_R999_LIVE_ENABLED = "true";
@@ -663,18 +698,21 @@ await check("racing submissions yield only one checkout URL and no reissue", asy
   assert.equal((await checkout(inquiry)).body.available, false);
   assert.equal((await checkout()).status, 403);
 });
-await check("the g/pay hosted page is bound once and returned with its fragment intact", async () => {
-  preparePilot();
-  const url = "https://checkout.stripe.com/g/pay/cs_live_isolatedJourney#fixture";
-  state.sessionOverrides = { url };
-  const result = await checkout();
-  assert.equal(result.status, 200);
-  assert.equal(result.body.sessionId, "cs_live_isolatedJourney");
-  assert.equal(result.body.url, url);
-  assert.deepEqual(state.expired, []);
-  assert.equal((await checkout()).status, 403);
-  assert.equal(state.minted.length, 1);
-});
+await check(
+  "the g/pay hosted page is bound once and returned with its fragment intact",
+  async () => {
+    preparePilot();
+    const url = "https://checkout.stripe.com/g/pay/cs_live_isolatedJourney#fixture";
+    state.sessionOverrides = { url };
+    const result = await checkout();
+    assert.equal(result.status, 200);
+    assert.equal(result.body.sessionId, "cs_live_isolatedJourney");
+    assert.equal(result.body.url, url);
+    assert.deepEqual(state.expired, []);
+    assert.equal((await checkout()).status, 403);
+    assert.equal(state.minted.length, 1);
+  },
+);
 await check(
   "no unsafe or unbound URL leaves the server and any owned open session is expired",
   async () => {
@@ -728,6 +766,43 @@ await check(
     assert.equal(state.expired.length, 0);
   },
 );
+await check(
+  "public access is explicit, read-only, and independent of the private invitation",
+  async () => {
+    const status = { action: "public_status" };
+    const inquiry = { action: "public_availability", parcelId: PARCEL };
+    preparePublic();
+    assert.equal((await checkout(status, "")).body.available, true);
+    assert.equal((await checkout(inquiry, "")).status, 401);
+    assert.equal((await checkout({ ...inquiry, ...brief })).status, 400);
+    assert.equal((await checkout(inquiry)).body.property, "Erf 42 · Portion 0 · " + PARCEL);
+    assert.equal((await checkout({ ...brief, scopeAcknowledged: false })).status, 400);
+    state.unconfirmed = true;
+    assert.equal((await checkout()).status, 403);
+    state.unconfirmed = false;
+    for (const patch of [
+      { EASY_ERF_R999_PILOT: pilotConfig() },
+      { EASY_ERF_R999_LIVE_ENABLED: "false" },
+      { EASY_ERF_R999_PUBLIC_PRICE_ID: "invalid" },
+      { STRIPE_SECRET_KEY: "synthetic-key" },
+    ]) {
+      preparePublic();
+      Object.assign(settings, patch);
+      assert.equal((await checkout(status)).body.available, false);
+      assert.ok((await checkout()).status >= 400);
+    }
+    assert.equal(state.inserts.length + state.calls.length, 0);
+  },
+);
+await check("wrong public price or active standalone link cannot start checkout", async () => {
+  preparePublic();
+  state.priceOverrides.id = "price_other";
+  assert.equal((await checkout()).status, 503);
+  preparePublic();
+  state.linkOverrides.active = true;
+  assert.equal((await checkout()).status, 503);
+  assert.equal(state.inserts.length + state.minted.length, 0);
+});
 load("supabase/functions/easy-erf-stripe-webhook/index.ts");
 async function webhook(
   overrides = {},
@@ -891,6 +966,29 @@ if (process.env.EASY_ERF_PGLITE_MODULE) {
       }
     : null;
   await runJourney({ load, reset, admin, checkout, webhook, brief, pilot });
+  if (pilot)
+    await runJourney({
+      load,
+      reset,
+      admin,
+      checkout,
+      webhook,
+      brief,
+      pilot: () => {
+        preparePublic();
+        return {
+          ...hosted(),
+          metadata: { offer: "easy_erf_r999_public_v1", price: "price_fixture" },
+        };
+      },
+      publicTest: {
+        getState: () => state,
+        close: () => {
+          settings.EASY_ERF_R999_LIVE_ENABLED = "false";
+          delete settings.EASY_ERF_R999_PUBLIC_PRICE_ID;
+        },
+      },
+    });
 }
 const output = resolve(process.env.EASY_ERF_BROWSER_ARTIFACTS || "artifacts/r999-offline");
 mkdirSync(output, { recursive: true });

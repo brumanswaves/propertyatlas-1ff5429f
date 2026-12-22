@@ -1,4 +1,4 @@
-import { ordersOpen } from "@/lib/buyerJourney";
+import { useOrdersOpen } from "@/lib/buyerJourney";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   MarketingPage,
@@ -118,13 +118,14 @@ const HUMAN_REVIEW_OUTPUT = [
 ] as const;
 
 function HowItWorks() {
+  const openForOrders = useOrdersOpen();
   return (
     <MarketingPage
       eyebrow="How it works"
       title="From a plot on the map to a property decision"
       subtitle="Save your shortlist, compare two plots and investigate the one you prefer."
       intro={
-        ordersOpen()
+        openForOrders
           ? "Work through the checks for free or choose a human review for R999."
           : "The guided investigation is free. Paid orders are closed. You can still see what the R999 human review covers."
       }

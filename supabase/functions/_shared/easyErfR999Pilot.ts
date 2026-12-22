@@ -59,12 +59,27 @@ export function withinPilot(pilot: Pilot, when: number) {
   return Number.isSafeInteger(when) && when >= pilot.opensAtMs && when < pilot.closesAtMs;
 }
 
+export const publicHostedOffer = "easy_erf_r999_public_v1";
+
+// Public sales require explicit server configuration. An absent, malformed or
+// expired private invitation must never silently open checkout to everyone.
+export function publicCatalog(
+  raw: string | undefined,
+  privateConfig: string | undefined,
+  accepted: ReadonlySet<string>,
+) {
+  if (!raw || privateConfig?.trim() || accepted.size !== 1 || !/^price_[A-Za-z0-9]+$/.test(raw))
+    return null;
+  const [linkId] = accepted;
+  return /^plink_[A-Za-z0-9]+$/.test(linkId) ? { priceId: raw, linkId } : null;
+}
+
 export const hostedOffer = "easy_erf_r999_v1";
 
 // The existing Payment Link is an inactive price reference only. Both founder
 // readiness and the checkout handler also require full fixed-total inspection.
 export function matchesPilotPrice(
-  pilot: Pilot,
+  pilot: Pick<Pilot, "priceId" | "linkId">,
   link: {
     id: string;
     active: boolean;

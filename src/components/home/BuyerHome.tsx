@@ -6,7 +6,7 @@ import { Footer } from "@/components/layout/Footer";
 import { StandExample } from "./StandExample";
 import type { SearchStart } from "@/components/map/SearchBar";
 import { locatorEnabled } from "@/lib/search/mapLocator";
-import { ordersOpen, stage } from "@/lib/buyerJourney";
+import { useOrdersOpen, stage } from "@/lib/buyerJourney";
 import { SampleReport } from "@/components/humanReview/HumanReviewProof";
 
 export function BuyerHome({
@@ -16,6 +16,7 @@ export function BuyerHome({
   pending?: boolean;
   start?: (entry: SearchStart | "map") => void;
 }) {
+  const openForOrders = useOrdersOpen();
   const [mode, setMode] = useState<"erf" | "address">("erf");
   const [erf, setErf] = useState("");
   const [town, setTown] = useState("");
@@ -191,7 +192,7 @@ export function BuyerHome({
               >
                 What the R999 review covers <ArrowRight size={17} />
               </Link>
-              {!ordersOpen() && (
+              {!openForOrders && (
                 <p className="text-sm text-slate-600">Paid orders are currently closed.</p>
               )}
             </div>

@@ -1,6 +1,11 @@
 import { createClient } from "npm:@supabase/supabase-js@2.108.0";
 import Stripe from "npm:stripe@22.6.0";
-import { readPilot, withinPilot, hostedOffer } from "../_shared/easyErfR999Pilot.ts";
+import {
+  readPilot,
+  withinPilot,
+  hostedOffer,
+  publicHostedOffer,
+} from "../_shared/easyErfR999Pilot.ts";
 
 import {
   checkoutParcelNumbers,
@@ -282,11 +287,14 @@ Deno.serve(async (request: Request) => {
   const session = event.data.object as Stripe.Checkout.Session;
   // Hosted sessions have no Payment Link. Only our signed offer can enter
   // this path. The DB then locks and verifies the exact pre-bound session.
-  if (session.metadata?.offer === hostedOffer) {
+  const publicSale = session.metadata?.offer === publicHostedOffer;
+  if (publicSale || session.metadata?.offer === hostedOffer) {
     if (session.payment_status !== "paid") {
       return json({ received: true, recorded: false, reason: "payment_not_settled", requestId });
     }
-    const pilot = readPilot(requiredEnv("EASY_ERF_R999_PILOT"), acceptedPaymentLinkIds);
+    const pilot = publicSale
+      ? null
+      : readPilot(requiredEnv("EASY_ERF_R999_PILOT"), acceptedPaymentLinkIds);
     const numbers = pilot && checkoutParcelNumbers(pilot.parcelId);
     const email = (session.customer_details?.email || session.customer_email || "")
       .trim()
@@ -296,8 +304,14 @@ Deno.serve(async (request: Request) => {
         ? session.payment_intent
         : session.payment_intent?.id;
     if (
-      !pilot ||
-      !numbers ||
+      !looksLikeUuid(session.client_reference_id) ||
+      !/^price_[A-Za-z0-9]+$/.test(session.metadata?.price ?? "") ||
+      (!publicSale &&
+        (!pilot ||
+          !numbers ||
+          session.client_reference_id !== pilot.requestId ||
+          session.metadata?.price !== pilot.priceId ||
+          !withinPilot(pilot, session.created * 1000))) ||
       !email ||
       !intent ||
       session.object !== "checkout.session" ||
@@ -307,9 +321,6 @@ Deno.serve(async (request: Request) => {
       !/^cs_live_[A-Za-z0-9]+$/.test(session.id) ||
       event.livemode !== true ||
       session.livemode !== true ||
-      session.client_reference_id !== pilot.requestId ||
-      session.metadata.price !== pilot.priceId ||
-      !withinPilot(pilot, session.created * 1000) ||
       session.amount_total !== 99900 ||
       session.amount_subtotal !== 99900 ||
       session.currency !== "zar" ||
@@ -327,12 +338,57 @@ Deno.serve(async (request: Request) => {
       );
     }
     const admin = createAdminClient(supabaseUrl, serviceRoleKey);
+    // Delayed confirmations must still settle after new sales are disabled.
+    // Use only the server's saved binding for ownership, never the payer email.
+    let binding =
+      pilot && numbers
+        ? {
+            ownerId: pilot.ownerId,
+            parcelId: pilot.parcelId,
+            linkId: pilot.linkId,
+            reference:
+              "Erf " + numbers.erf + " · Portion " + pilot.portion + " · " + pilot.parcelId,
+          }
+        : null;
+    if (publicSale) {
+      const { data: row, error: lookupError } = await admin
+        .from("human_review_requests")
+        .select(
+          "id,user_id,parcel_id,property_reference_hint,stripe_checkout_session_id,stripe_checkout_price_id,public_checkout_link_id",
+        )
+        .eq("id", session.client_reference_id)
+        .maybeSingle();
+      if (lookupError) return json({ received: false, recorded: false, requestId }, 503);
+      if (
+        row &&
+        row.id === session.client_reference_id &&
+        row.stripe_checkout_session_id === session.id &&
+        row.stripe_checkout_price_id === session.metadata?.price &&
+        acceptedPaymentLinkIds.has(row.public_checkout_link_id) &&
+        looksLikeUuid(row.user_id) &&
+        typeof row.parcel_id === "string" &&
+        checkoutParcelNumbers(row.parcel_id) &&
+        row.property_reference_hint
+      ) {
+        binding = {
+          ownerId: row.user_id,
+          parcelId: row.parcel_id,
+          reference: row.property_reference_hint,
+          linkId: row.public_checkout_link_id,
+        };
+      }
+    }
+    if (!binding)
+      return json(
+        { received: false, recorded: false, error: "Payment needs review.", requestId },
+        409,
+      );
     const { data: orderId, error } = await admin.rpc("record_easy_erf_hosted_payment", {
-      p_request_id: pilot.requestId,
+      p_request_id: session.client_reference_id,
       p_session_id: session.id,
-      p_price_id: pilot.priceId,
-      p_reference: "Erf " + numbers.erf + " · Portion " + pilot.portion + " · " + pilot.parcelId,
-      p_catalog_link_id: pilot.linkId,
+      p_price_id: session.metadata?.price,
+      p_reference: binding.reference,
+      p_catalog_link_id: binding.linkId,
       p_event_id: event.id,
       p_intent_id: intent,
       p_customer_id:
@@ -341,8 +397,8 @@ Deno.serve(async (request: Request) => {
       p_name: session.customer_details?.name ?? null,
       p_amount: session.amount_total,
       p_currency: session.currency,
-      p_user_id: pilot.ownerId,
-      p_parcel_id: pilot.parcelId,
+      p_user_id: binding.ownerId,
+      p_parcel_id: binding.parcelId,
     });
     if (error || typeof orderId !== "string") {
       log("hosted_binding_failed", requestId, { eventId: event.id });

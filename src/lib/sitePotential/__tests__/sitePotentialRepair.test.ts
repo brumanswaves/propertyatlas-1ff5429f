@@ -96,9 +96,7 @@ describe("Site Potential production-blocker repair", () => {
     expect(lovableRoleMigration).toMatch(
       /IF EXISTS[\s\S]*GRANT USAGE ON SCHEMA private TO sandbox_exec;/,
     );
-    expect(lovableRoleMigration).not.toMatch(
-      /^GRANT USAGE ON SCHEMA private TO sandbox_exec;/m,
-    );
+    expect(lovableRoleMigration).not.toMatch(/^GRANT USAGE ON SCHEMA private TO sandbox_exec;/m);
 
     expect(workerUrlMigration).toContain("site_potential_worker_secret");
     expect(workerUrlMigration).toContain("site_potential_worker_url");
@@ -118,11 +116,9 @@ describe("Site Potential production-blocker repair", () => {
     expect(workerUrlMigration).toContain(
       "GRANT EXECUTE ON FUNCTION private.invoke_site_potential_worker(integer) TO postgres, service_role",
     );
-    expect(workerScheduleMigration).toContain(
-      "SELECT private.invoke_site_potential_worker(1);",
-    );
+    expect(workerScheduleMigration).toContain("SELECT private.invoke_site_potential_worker(1);");
 
-    expect(migrationNames).toHaveLength(45);
+    expect(migrationNames).toHaveLength(46);
     expect(migrationNames).toEqual([
       ...historicalMigrationNames,
       "20260813090000_make_site_potential_worker_portable.sql",
@@ -143,6 +139,7 @@ describe("Site Potential production-blocker repair", () => {
       "20260913161422_founder_account_access.sql",
       "20261222073800_protect_unfinished_investigation_reports.sql",
       "20261222185000_bind_easy_erf_hosted_checkout.sql",
+      "20261222220000_public_review_checkout.sql",
     ]);
   });
 
@@ -471,7 +468,9 @@ describe("Site Potential production-blocker repair", () => {
         },
         capturedAt: "2026-07-15T00:00:00.000Z",
       }),
-    ).toContain("primary boundary 1; secondary boundary 4 (Harbour Road). This is an exploratory orientation, not a verified planning control.");
+    ).toContain(
+      "primary boundary 1; secondary boundary 4 (Harbour Road). This is an exploratory orientation, not a verified planning control.",
+    );
   });
 
   it("defaults OpenAI image generation to GPT Image 2 landscape medium", () => {
@@ -504,7 +503,9 @@ describe("Site Potential production-blocker repair", () => {
     expect(migration).toContain("object.bucket_id = normalized.storage_bucket");
     expect(migration).toContain("object.name = normalized.normalized_path");
     expect(migration).toContain("updated_at = now()");
-    expect(migration).toContain("RAISE NOTICE 'normalize_erf_asset_storage_paths updated % erf_assets rows'");
+    expect(migration).toContain(
+      "RAISE NOTICE 'normalize_erf_asset_storage_paths updated % erf_assets rows'",
+    );
     expect(migration).not.toContain("storage.objects SET");
     expect(migration).not.toContain("DELETE FROM storage.objects");
   });

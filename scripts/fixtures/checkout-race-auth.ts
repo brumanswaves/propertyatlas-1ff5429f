@@ -46,6 +46,19 @@ export const supabase = {
   },
   functions: {
     invoke: (name: string, args: unknown) => {
+      const body = (args as { body?: { action?: string; parcelId?: string } }).body;
+      if (body?.action === "public_availability") {
+        return defer("availability", {
+          data: {
+            ok: true,
+            available: true,
+            ownerId: user?.id,
+            parcelId: body.parcelId,
+            property: "Erf 42 · Portion 0",
+          },
+          error: null,
+        });
+      }
       calls.push({ name, args, actor: user?.id });
       if ((args as { body?: { action?: string } })?.body?.action === "pilot_availability") {
         return defer("availability", { data: { ok: true, available: false }, error: null });

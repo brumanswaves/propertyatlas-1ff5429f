@@ -22,7 +22,16 @@ const sql = (file) =>
     // Fixture uses core gen_random_uuid(). No other pgcrypto functions are required.
     .replace("create extension if not exists pgcrypto;", "");
 
-export async function runJourney({ load, reset, admin, checkout, webhook, brief, pilot }) {
+export async function runJourney({
+  load,
+  reset,
+  admin,
+  checkout,
+  webhook,
+  brief,
+  pilot,
+  publicTest,
+}) {
   const { PGlite } = await import(pathToFileURL(resolve(process.env.EASY_ERF_PGLITE_MODULE)));
   const db = new PGlite();
   const checks = [];
@@ -61,6 +70,7 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief,
       sql("supabase/migrations/20261222073800_protect_unfinished_investigation_reports.sql"),
     );
     await db.exec(sql("supabase/migrations/20261222185000_bind_easy_erf_hosted_checkout.sql"));
+    await db.exec(sql("supabase/migrations/20261222220000_public_review_checkout.sql"));
     const { createEmptyErfWorkspaceState } = await vite.ssrLoadModule(
       "/src/lib/workbench/erfWorkspaceState.ts",
     );
@@ -149,6 +159,19 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief,
           filter[k] = v;
           return this;
         },
+        ilike(k, v) {
+          assert.equal(k, "parcel_id");
+          filter[k] = v;
+          return this;
+        },
+        not(k, op, v) {
+          assert.deepEqual([k, op, v], ["public_checkout_link_id", "is", null]);
+          return this;
+        },
+        in(k, v) {
+          assert.deepEqual([k, ...v], ["status", "checkout_started", "paid"]);
+          return this;
+        },
         update(row) {
           binding = row;
           return this;
@@ -164,6 +187,13 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief,
         },
         async single() {
           await asService();
+          if (binding?.status === "cancelled") {
+            const data = await one(
+              "update public.human_review_requests set status='cancelled' where id=$1 and user_id=$2 and status=$3 and stripe_checkout_session_id is not distinct from $4 returning id",
+              [filter.id, filter.user_id, filter.status, filter.stripe_checkout_session_id ?? null],
+            );
+            return { data, error: null };
+          }
           if (binding) {
             const row = await one(
               "update public.human_review_requests set stripe_checkout_session_id=$1,stripe_checkout_price_id=$2 where id=$3 and user_id=$4 and parcel_id=$5 and status=$6 and stripe_checkout_session_id is null returning id,stripe_checkout_session_id",
@@ -179,19 +209,27 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief,
             return { data: row, error: null };
           }
           assert.equal(insert.user_id, customer);
-          const row = await one(
-            "insert into public.human_review_requests (user_id,parcel_id,property_reference_hint,focus,scope_acknowledged_at,status,id) values ($1,$2,$3,$4,$5,$6,coalesce($7::uuid,gen_random_uuid())) returning id",
-            [
-              insert.user_id,
-              insert.parcel_id,
-              insert.property_reference_hint,
-              insert.focus,
-              insert.scope_acknowledged_at,
-              insert.status,
-              insert.id ?? null,
-            ],
-          );
-          return { data: row, error: null };
+          try {
+            const row = await one(
+              "insert into public.human_review_requests (user_id,parcel_id,property_reference_hint,focus,scope_acknowledged_at,status,id,public_checkout_link_id,context,intended_use) values ($1,$2,$3,$4,$5,$6,coalesce($7::uuid,gen_random_uuid()),$8,$9,$10) returning id",
+              [
+                insert.user_id,
+                insert.parcel_id,
+                insert.property_reference_hint,
+                insert.focus,
+                insert.scope_acknowledged_at,
+                insert.status,
+                insert.id ?? null,
+                insert.public_checkout_link_id ?? null,
+                insert.context,
+                insert.intended_use,
+              ],
+            );
+            return { data: row, error: null };
+          } catch (error) {
+            if (error.code === "23505") return { data: null, error };
+            throw error;
+          }
         },
         async maybeSingle() {
           if (table === "saved_properties") {
@@ -203,9 +241,17 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief,
             return { data: row, error: null };
           }
           await asService();
+          if (filter.user_id)
+            return {
+              data: await one(
+                "select * from public.human_review_requests where user_id=$1 and lower(parcel_id)=lower($2) and public_checkout_link_id is not null and status in ('checkout_started','paid')",
+                [filter.user_id, filter.parcel_id],
+              ),
+              error: null,
+            };
           return {
             data: await one(
-              "select id,user_id,parcel_id,property_reference_hint from public.human_review_requests where id=$1",
+              "select id,user_id,parcel_id,property_reference_hint,stripe_checkout_session_id,stripe_checkout_price_id,public_checkout_link_id from public.human_review_requests where id=$1",
               [filter.id],
             ),
             error: null,
@@ -219,7 +265,10 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief,
     };
     load("supabase/functions/easy-erf-r999-checkout/index.ts");
     if (pilot) {
-      const request = { action: "pilot_availability", parcelId: parcel };
+      const request = {
+        action: publicTest ? "public_availability" : "pilot_availability",
+        parcelId: parcel,
+      };
       assert.equal((await checkout(request)).status, 409);
       assert.equal((await checkout({ ...brief, parcelId: parcel })).status, 409);
       const { saveMapPlot } = await vite.ssrLoadModule("/src/lib/workbench/saveMapPlot.ts");
@@ -336,8 +385,63 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief,
       propertyReferenceHint: "Wrong address from a link",
     });
     assert.equal(handoff.status, 200);
-    const request = handoff.body.reviewRequestId;
-    if (pilot) {
+    let request = handoff.body.reviewRequestId;
+    if (publicTest) {
+      assert.notEqual(request, pilotRequest);
+      const retry = () => checkout({ ...brief, parcelId: parcel });
+      assert.equal((await retry()).body.reviewRequestId, request);
+      const state = publicTest.getState();
+      assert.equal(
+        (await checkout({ ...brief, parcelId: parcel, context: "Changed" })).status,
+        409,
+      );
+      for (const prior of [
+        { payment_status: "paid" },
+        { client_reference_id: other },
+        { status: "complete" },
+        { url: "https://example.invalid" },
+      ]) {
+        state.prior = prior;
+        assert.equal((await retry()).status, 409);
+      }
+      assert.equal(state.minted.length, 1);
+      await asService();
+      const reserve = (owner, key) =>
+        one(
+          "insert into public.human_review_requests(user_id,parcel_id,focus,scope_acknowledged_at,public_checkout_link_id) values ($1,$2,'property_check',now(),'plink_fixture') returning id",
+          [owner, key],
+        );
+      await assert.rejects(reserve(customer, parcel.toUpperCase()), (e) => e.code === "23505");
+      const second = await reserve(other, parcel);
+      assert.notEqual(second.id, request);
+      const results = await Promise.allSettled([
+        reserve(other, "another"),
+        reserve(other, "another"),
+      ]);
+      assert.equal(results.filter((v) => v.status === "fulfilled").length, 1);
+      assert.equal(results.find((v) => v.status === "rejected").reason.code, "23505");
+      pass(
+        "Public buyer resumed the same session, duplicate reservations blocked, different account allowed",
+      );
+      state.prior = { status: "expired", payment_status: "unpaid" };
+      state.sessionOverrides = {
+        id: "cs_live_replacement",
+        url: "https://checkout.stripe.com/c/pay/cs_live_replacement#fixture",
+      };
+      const replacement = await retry();
+      assert.equal(replacement.status, 200);
+      assert.notEqual(replacement.body.reviewRequestId, request);
+      assert.equal(
+        (await one("select status from public.human_review_requests where id=$1", [request]))
+          .status,
+        "cancelled",
+      );
+      request = replacement.body.reviewRequestId;
+      pilotEvent.id = replacement.body.sessionId;
+      assert.equal(state.minted.length, 2);
+      pass("Only a verified expired unpaid Stripe session releases a bound slot");
+      publicTest.close();
+    } else if (pilot) {
       assert.equal(request, pilotRequest);
       assert.equal((await checkout({ ...brief, parcelId: parcel })).status, 403);
       await asService();
@@ -409,10 +513,34 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief,
         "Server-only hosted payment rejected the wrong session, buyer, plot, brief, price, amount and currency before recording",
       );
     }
+    if (publicTest) {
+      for (const patch of [
+        { id: "cs_live_wrong" },
+        { client_reference_id: other },
+        { amount_total: 99800 },
+        { metadata: { ...event.metadata, price: "price_other" } },
+      ]) {
+        assert.equal((await webhook({ ...event, ...patch })).status, 409);
+      }
+      pass("Public webhook rejected mismatched amount, request, session and price");
+    }
     const first = await webhook(event);
     assert.equal(first.status, 200);
     const order = first.body.orderId;
     assert.equal((await webhook(event)).body.orderId, order);
+    if (publicTest) {
+      await asService();
+      await assert.rejects(
+        one(
+          "insert into public.human_review_requests(user_id,parcel_id,focus,scope_acknowledged_at,public_checkout_link_id) values ($1,$2,'property_check',now(),'plink_fixture') returning id",
+          [customer, parcel],
+        ),
+        (e) => e.code === "23505",
+      );
+      pass(
+        "Closing new sales still permits delayed payment confirmation and a paid plot cannot be charged again",
+      );
+    }
     await actor(customer);
     const getOrder = () =>
       query(
@@ -631,11 +759,12 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief,
       JSON.stringify({ paid: paidSummary, awaitingDelivery, readySummary, ready, version: again }),
     );
     writeFileSync(
-      resolve(output, "journey.json"),
+      resolve(output, publicTest ? "public-journey.json" : "journey.json"),
       JSON.stringify(
         {
           checks,
-          simulatedPilot: Boolean(pilot),
+          simulatedPilot: Boolean(pilot && !publicTest),
+          simulatedPublic: Boolean(publicTest),
           matchedOrders: paid.length,
           providerCalls: 0,
           actualCharges: 0,

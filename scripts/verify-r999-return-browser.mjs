@@ -13,7 +13,7 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
 assert.equal(paid.user_id, "22222222-2222-4222-8222-222222222222");
 assert.equal(
   ready.payload.stripeCheckoutSessionId,
-  paid.payload.livemode ? "cs_live_isolatedJourney" : "cs_test_isolated_journey",
+  paid.payload.livemode ? "cs_live_replacement" : "cs_test_isolated_journey",
 );
 assert.equal(ready.id, paid.id);
 assert.equal(ready.review_content.combinedReviewVersionId, version.id);
@@ -73,6 +73,7 @@ try {
       serviceWorkers: "block",
       hasTouch: width === 390,
     });
+    let publicOpen = false;
     let rows = [old],
       rpcCalls = 0,
       listReads = 0;
@@ -113,10 +114,18 @@ try {
           );
           return json(rows);
         }
+        if (
+          url.pathname === "/functions/v1/easy-erf-r999-checkout" &&
+          req.method() === "POST" &&
+          req.postDataJSON()?.action === "public_status"
+        ) {
+          assert.deepEqual(req.postDataJSON(), { action: "public_status" });
+          return json({ ok: true, available: publicOpen });
+        }
         if (simulatePilot && url.pathname === "/functions/v1/easy-erf-r999-checkout") {
           assert.equal(req.method(), "POST");
           assert.deepEqual(req.postDataJSON(), {
-            action: "pilot_availability",
+            action: publicOpen ? "public_availability" : "pilot_availability",
             parcelId: paid.parcel_id,
           });
           return json({
@@ -124,8 +133,12 @@ try {
             available: true,
             ownerId: buyer.id,
             parcelId: paid.parcel_id,
-            property: paid.payload.propertyReference.split(" · csg:")[0],
-            remainingMs: 600000,
+            ...(publicOpen
+              ? { property: paid.payload.propertyReference }
+              : {
+                  property: paid.payload.propertyReference.split(" · csg:")[0],
+                  remainingMs: 600000,
+                }),
           });
         }
         assert.equal(req.method(), "GET");
@@ -185,6 +198,20 @@ try {
         assert.equal(await order.isEnabled(), true);
         await screenshot("invited");
         pass("private invitation shows verified plot and requires manual consent");
+        publicOpen = true;
+        await page.goto(base + "/pricing?parcelId=" + paid.parcel_id);
+        await page.getByText(/One property · R999 once off/).waitFor();
+        await page.getByText(paid.payload.propertyReference, { exact: true }).waitFor();
+        assert.equal(await page.getByText(/Private invitation/).count(), 0);
+        assert.equal(await order.isDisabled(), true);
+        await page.getByRole("button", { name: /Overall Property Check/ }).click();
+        await page.getByRole("checkbox").check();
+        assert.equal(await order.isEnabled(), true);
+        await screenshot("public");
+        pass(
+          "Public signed-in checkout opens for the verified plot without invitation and requires consent",
+        );
+        publicOpen = false;
       }
       await page.goto(base + "/orders?payment=received");
       const status = page

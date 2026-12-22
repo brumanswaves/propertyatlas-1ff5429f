@@ -93,16 +93,17 @@ describe("public Easy Erf product truth guardrails", () => {
     expect(scope).toContain('label: "Check My Intended Use"');
     expect(scope).not.toContain('label: "Before I Buy"');
     expect(source).toContain('supabase.functions.invoke("easy-erf-r999-checkout"');
-    expect(source).toContain('(checkoutMode !== "test" && checkoutMode !== "live")');
-    expect(source).toContain('url.hostname !== "buy.stripe.com"');
+    expect(source).toContain('checkoutMode !== "live"');
+    expect(source).toContain('url.hostname !== "checkout.stripe.com"');
     expect(scope).toMatch(/does not provide legal, tax, engineering, architectural, valuation/i);
     expect(source).toMatch(
       /does not invent a construction quotation or\s+per-m² build-cost estimate/i,
     );
-    expect(source).toContain("!hasConfirmedParcel || !ordersOpen()");
-    expect(projectSource("src", "lib", "buyerJourney.ts")).toMatch(
-      /function ordersOpen\(\)\s*\{\s*(?:\/\/[^\n]*\n\s*)?return false;/,
+    expect(source).toContain("selectionReady && hasConfirmedParcel && hostedVisit && invited");
+    expect(projectSource("src", "lib", "buyerJourney.ts")).toContain(
+      "data?.ok === true && data.available === true",
     );
+    expect(checkout).toContain("EASY_ERF_R999_PUBLIC_PRICE_ID");
     expect(scope).toMatch(/buy \/ do-not-buy recommendation/i);
     expect(source).not.toMatch(/ask us anything|what do you want to know/i);
     expect(checkout).toContain("EASY_ERF_R999_PAYMENT_LINK_IDS");
