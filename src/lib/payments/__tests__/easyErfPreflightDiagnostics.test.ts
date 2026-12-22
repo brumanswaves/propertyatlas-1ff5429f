@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import * as pilots from "../../../../supabase/functions/_shared/easyErfR999Pilot";
 import * as readiness from "../../../../supabase/functions/_shared/easyErfR999LaunchReadiness";
 import * as contract from "../../../../supabase/functions/_shared/easyErfStripePaymentContract";
 
@@ -44,21 +45,24 @@ function harness(
       accounts: { retrieve: account },
       webhookEndpoints: { list: vi.fn().mockResolvedValue({ data: [] }) },
       paymentLinks: {
-        retrieve: vi.fn().mockImplementation(async (_id: string, params?: { expand?: string[] }) => {
-          const link: Record<string, unknown> = {
-          ...fixedPaymentLinkFixture(options.mode === "live"),
-          active: true,
-          livemode: options.mode === "live",
-          url: "https://buy.stripe.com/fixture",
-          ...options.linkChanges,
-          after_completion: {
-            type: "redirect",
-            redirect: { url: readiness.EASY_ERF_R999_RETURN_URL },
-          },
-          };
-          if (!params?.expand?.includes("optional_items")) delete link.optional_items;
-          return link;
-        }),
+        retrieve: vi
+          .fn()
+          .mockImplementation(async (_id: string, params?: { expand?: string[] }) => {
+            const link: Record<string, unknown> = {
+              ...fixedPaymentLinkFixture(options.mode === "live"),
+              id: "plink_Fixture",
+              active: options.mode !== "live",
+              livemode: options.mode === "live",
+              url: "https://buy.stripe.com/fixture",
+              ...options.linkChanges,
+              after_completion: {
+                type: "redirect",
+                redirect: { url: readiness.EASY_ERF_R999_RETURN_URL },
+              },
+            };
+            if (!params?.expand?.includes("optional_items")) delete link.optional_items;
+            return link;
+          }),
         listLineItems: vi.fn().mockResolvedValue({
           has_more: options.moreItems ?? false,
           data: [
@@ -66,7 +70,12 @@ function harness(
               ...fixedLineItemFixture(),
               ...options.itemChanges,
               quantity: options.paymentQuantity,
-              price: fixedLineItemFixture().price,
+              price: {
+                ...fixedLineItemFixture().price,
+                id: "price_Fixture",
+                active: true,
+                livemode: options.mode === "live",
+              },
             },
           ],
         }),
@@ -80,6 +89,16 @@ function harness(
     STRIPE_WEBHOOK_SECRET: "PRIVATE_WEBHOOK_SENTINEL",
     EASY_ERF_R999_CHECKOUT_MODE: options.mode ?? "test",
     EASY_ERF_R999_PAYMENT_LINK_IDS: options.paymentLink ? "plink_Fixture" : "",
+    EASY_ERF_R999_PILOT: JSON.stringify({
+      requestId: "11111111-1111-4111-8111-111111111111",
+      ownerId: "22222222-2222-4222-8222-222222222222",
+      parcelId: "csg:lpi:c00000010000004200000",
+      portion: 0,
+      linkId: "plink_Fixture",
+      priceId: "price_Fixture",
+      opensAtMs: 1000,
+      closesAtMs: 60000,
+    }),
     EASY_ERF_R999_LIVE_ENABLED: String(options.armed ?? false),
   };
   runInNewContext(code, {
@@ -109,6 +128,7 @@ function harness(
           }),
         };
       if (id.startsWith("npm:stripe")) return { default: stripe };
+      if (id.endsWith("easyErfR999Pilot.ts")) return pilots;
       if (id.endsWith("easyErfR999LaunchReadiness.ts")) return readiness;
       if (id.endsWith("easyErfStripePaymentContract.ts")) return contract;
       throw new Error("Unexpected dependency");
@@ -265,9 +285,10 @@ describe("actual preflight line-item mapping", () => {
   );
 });
 
-
 describe("actual founder preflight total guards", () => {
   it.each([
+    ["reopened shared link", { active: true }],
+    ["unrelated link", { id: "plink_Other" }],
     ["promotions", { allow_promotion_codes: true }],
     ["tax", { automatic_tax: { enabled: true } }],
     ["shipping", { shipping_options: [{}] }],
@@ -276,7 +297,9 @@ describe("actual founder preflight total guards", () => {
   ])("cannot report a safe total with %s", async (_name, linkChanges) => {
     const h = harness({ mode: "live", paymentLink: true, paymentQuantity: 1, linkChanges });
     const result = await (await h.request()).json();
-    expect(result.checks.find((x: { id: string }) => x.id === "accepted-payment-link").status).toBe("fail");
+    expect(result.checks.find((x: { id: string }) => x.id === "accepted-payment-link").status).toBe(
+      "fail",
+    );
   });
   it.each([
     ["adjustable quantity", { adjustable_quantity: { enabled: true } }],
@@ -285,16 +308,25 @@ describe("actual founder preflight total guards", () => {
   ])("preserves %s observations through the actual endpoint", async (_name, itemChanges) => {
     const h = harness({ mode: "live", paymentLink: true, paymentQuantity: 1, itemChanges });
     const result = await (await h.request()).json();
-    expect(result.checks.find((x: { id: string }) => x.id === "accepted-payment-link").status).toBe("fail");
+    expect(result.checks.find((x: { id: string }) => x.id === "accepted-payment-link").status).toBe(
+      "fail",
+    );
   });
   it("rejects truncated lists and requests expanded price currencies", async () => {
     const h = harness({ mode: "live", paymentLink: true, paymentQuantity: 1, moreItems: true });
     const result = await (await h.request()).json();
-    expect(result.checks.find((x: { id: string }) => x.id === "accepted-payment-link").status).toBe("fail");
+    expect(result.checks.find((x: { id: string }) => x.id === "accepted-payment-link").status).toBe(
+      "fail",
+    );
     const transport = h.stripe.mock.results[0].value.paymentLinks;
-    expect(transport.retrieve).toHaveBeenCalledWith("plink_Fixture", { expand: ["optional_items"] });
+    expect(transport.retrieve).toHaveBeenCalledWith("plink_Fixture", {
+      expand: ["optional_items"],
+    });
     const calls = transport.listLineItems;
-    expect(calls).toHaveBeenCalledWith("plink_Fixture", { limit: 10, expand: ["data.price.currency_options"] });
+    expect(calls).toHaveBeenCalledWith("plink_Fixture", {
+      limit: 10,
+      expand: ["data.price.currency_options"],
+    });
   });
 });
 
@@ -302,10 +334,15 @@ describe("optional-item transport expansion", () => {
   it("omits optional_items without expansion and retains a legitimate fixed R999 control", async () => {
     const h = harness({ mode: "live", paymentLink: true, paymentQuantity: 1 });
     const result = await (await h.request()).json();
-    expect(result.checks.find((x: { id: string }) => x.id === "accepted-payment-link").status).toBe("pass");
+    expect(result.checks.find((x: { id: string }) => x.id === "accepted-payment-link").status).toBe(
+      "pass",
+    );
     const retrieve = h.stripe.mock.results[0].value.paymentLinks.retrieve;
     expect(retrieve).toHaveBeenCalledWith("plink_Fixture", { expand: ["optional_items"] });
     expect(await retrieve("plink_Fixture")).not.toHaveProperty("optional_items");
-    expect(await retrieve("plink_Fixture", { expand: ["optional_items"] })).toHaveProperty("optional_items", null);
+    expect(await retrieve("plink_Fixture", { expand: ["optional_items"] })).toHaveProperty(
+      "optional_items",
+      null,
+    );
   });
 });

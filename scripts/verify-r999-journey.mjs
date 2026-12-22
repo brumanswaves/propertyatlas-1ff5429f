@@ -10,7 +10,10 @@ import assert from "node:assert/strict";
 const customer = "22222222-2222-4222-8222-222222222222";
 const other = "66666666-6666-4666-8666-666666666666";
 const founder = "11111111-1111-4111-8111-111111111111";
-const parcel = "csg:lpi:c00000010000004200000";
+const parcel = process.env.EASY_ERF_SYNTHETIC_LPI || "csg:lpi:c00000010000004200000";
+assert.match(parcel, /^csg:lpi:[a-z]\d{15}00000$/);
+const erf = Number(parcel.slice(-13, -5));
+assert.ok(erf > 0);
 const sql = (file) =>
   readFileSync(file, "utf8")
     .replaceAll("\r", "")
@@ -19,7 +22,7 @@ const sql = (file) =>
     // Fixture uses core gen_random_uuid(). No other pgcrypto functions are required.
     .replace("create extension if not exists pgcrypto;", "");
 
-export async function runJourney({ load, reset, admin, checkout, webhook, brief }) {
+export async function runJourney({ load, reset, admin, checkout, webhook, brief, pilot }) {
   const { PGlite } = await import(pathToFileURL(resolve(process.env.EASY_ERF_PGLITE_MODULE)));
   const db = new PGlite();
   const checks = [];
@@ -57,6 +60,7 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
     await db.exec(
       sql("supabase/migrations/20261222073800_protect_unfinished_investigation_reports.sql"),
     );
+    await db.exec(sql("supabase/migrations/20261222185000_bind_easy_erf_hosted_checkout.sql"));
     const { createEmptyErfWorkspaceState } = await vite.ssrLoadModule(
       "/src/lib/workbench/erfWorkspaceState.ts",
     );
@@ -77,14 +81,19 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
       id: parcel,
       source: "csg",
       sourceLabel: "Synthetic map fixture",
-      erfNumber: 42,
+      erfNumber: erf,
       portion: 0,
       lpi: parcel.split(":")[2].toUpperCase(),
       knownFields: [],
       missingFields: [],
       municipality: "Test municipality",
     };
-    const saved = { normalizedParcel, ...buildSavedInvestigationUserDataPatch(parcel, workspace) };
+    const saved = {
+      ...(pilot
+        ? { normalizedParcelId: parcel, privateMemo: "synthetic bookmark note", manualAsk: "12345" }
+        : { normalizedParcel }),
+      ...buildSavedInvestigationUserDataPatch(parcel, workspace),
+    };
     await actor(customer);
     await query(
       "insert into public.saved_properties(user_id,parcel_id,user_data) values ($1,$2,$3)",
@@ -95,6 +104,7 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
       assert.ok(
         [
           "record_easy_erf_stripe_payment",
+          "record_easy_erf_hosted_payment",
           "attach_easy_erf_human_review_request",
           "read_order_investigation",
           "record_investigation_brief",
@@ -119,14 +129,18 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
       await db.exec("set role service_role");
     };
     reset();
+    const pilotRequest = "88888888-8888-4888-8888-888888888888";
+    const pilotEvent = pilot?.(customer, parcel, pilotRequest);
     admin.auth.getUser = async () => ({
-      data: { user: { id: customer, email: "customer@example.com" } },
+      data: {
+        user: { id: customer, email: "customer@example.com", email_confirmed_at: "synthetic" },
+      },
       error: null,
     });
     admin.from = (table) => {
       assert.ok(["saved_properties", "human_review_requests"].includes(table));
       const filter = {};
-      let insert;
+      let insert, binding;
       return {
         select() {
           return this;
@@ -135,15 +149,38 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
           filter[k] = v;
           return this;
         },
+        update(row) {
+          binding = row;
+          return this;
+        },
+        is(k, v) {
+          assert.equal(k, "stripe_checkout_session_id");
+          assert.equal(v, null);
+          return this;
+        },
         insert(row) {
           insert = row;
           return this;
         },
         async single() {
           await asService();
+          if (binding) {
+            const row = await one(
+              "update public.human_review_requests set stripe_checkout_session_id=$1,stripe_checkout_price_id=$2 where id=$3 and user_id=$4 and parcel_id=$5 and status=$6 and stripe_checkout_session_id is null returning id,stripe_checkout_session_id",
+              [
+                binding.stripe_checkout_session_id,
+                binding.stripe_checkout_price_id,
+                filter.id,
+                filter.user_id,
+                filter.parcel_id,
+                filter.status,
+              ],
+            );
+            return { data: row, error: null };
+          }
           assert.equal(insert.user_id, customer);
           const row = await one(
-            "insert into public.human_review_requests (user_id,parcel_id,property_reference_hint,focus,scope_acknowledged_at,status) values ($1,$2,$3,$4,$5,$6) returning id",
+            "insert into public.human_review_requests (user_id,parcel_id,property_reference_hint,focus,scope_acknowledged_at,status,id) values ($1,$2,$3,$4,$5,$6,coalesce($7::uuid,gen_random_uuid())) returning id",
             [
               insert.user_id,
               insert.parcel_id,
@@ -151,6 +188,7 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
               insert.focus,
               insert.scope_acknowledged_at,
               insert.status,
+              insert.id ?? null,
             ],
           );
           return { data: row, error: null };
@@ -180,6 +218,118 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
       return rpc(name, args);
     };
     load("supabase/functions/easy-erf-r999-checkout/index.ts");
+    if (pilot) {
+      const request = { action: "pilot_availability", parcelId: parcel };
+      assert.equal((await checkout(request)).status, 409);
+      assert.equal((await checkout({ ...brief, parcelId: parcel })).status, 409);
+      const { saveMapPlot } = await vite.ssrLoadModule("/src/lib/workbench/saveMapPlot.ts");
+      const { indexOfficialFeature } = await vite.ssrLoadModule(
+        "/src/lib/search/officialParcelIndex.ts",
+      );
+      const selected = indexOfficialFeature("csg-parcels", {
+        type: "Feature",
+        properties: { ID: normalizedParcel.lpi, PARCEL_NO: String(erf), PORTION: "0" },
+        geometry: {
+          type: "Polygon",
+          coordinates: [
+            [
+              [0, 0],
+              [0, 1],
+              [1, 1],
+              [1, 0],
+              [0, 0],
+            ],
+          ],
+        },
+      });
+      const bookmark = async () => {
+        await actor(customer);
+        return one(
+          "select user_data from public.saved_properties where user_id=$1 and parcel_id=$2",
+          [customer, parcel],
+        );
+      };
+      let patches = 0;
+      const mapClient = {
+        auth: {
+          getSession: async () => ({
+            data: { session: { user: { id: customer }, access_token: "synthetic" } },
+          }),
+        },
+        from(table) {
+          assert.equal(table, "saved_properties");
+          return {
+            select(fields) {
+              assert.ok(!fields.includes("*"));
+              return this;
+            },
+            eq(k, v) {
+              assert.equal(v, k === "user_id" ? customer : parcel);
+              return this;
+            },
+            setHeader(_, v) {
+              assert.equal(v, "Bearer synthetic");
+              return this;
+            },
+            async abortSignal() {
+              await actor(customer);
+              return {
+                data: await query(
+                  "select user_id,parcel_id,user_data->>'normalizedParcelId' as bookmark, user_data->'normalizedParcel'->>'id' as identity from public.saved_properties where user_id=$1 and parcel_id=$2",
+                  [customer, parcel],
+                ),
+                error: null,
+              };
+            },
+          };
+        },
+        rpc(name, args) {
+          assert.equal(name, "patch_saved_property_user_data_if_unchanged");
+          assert.deepEqual(Object.keys(args.p_user_data_patch).sort(), [
+            "normalizedParcel",
+            "normalizedParcelId",
+          ]);
+          assert.deepEqual(args.p_expected, { normalizedParcelId: parcel });
+          return {
+            setHeader(_, v) {
+              assert.equal(v, "Bearer synthetic");
+              return this;
+            },
+            abortSignal() {
+              return this;
+            },
+            then(resolve, reject) {
+              patches++;
+              one("select public.patch_saved_property_user_data_if_unchanged($1,$2,$3) as data", [
+                args.p_parcel_id,
+                args.p_user_data_patch,
+                args.p_expected,
+              ]).then(resolve, reject);
+            },
+          };
+        },
+      };
+      const before = (await bookmark()).user_data;
+      const save = () => saveMapPlot(customer, selected, new AbortController().signal, mapClient);
+      assert.equal(await save(), "confirmed");
+      const { normalizedParcel: identity, ...after } = (await bookmark()).user_data;
+      assert.deepEqual(after, before);
+      assert.equal(identity.id, parcel);
+      assert.equal(await save(), "existing");
+      assert.equal(patches, 1);
+      await assert.rejects(
+        query("select public.patch_saved_property_user_data_if_unchanged($1,$2,$3)", [
+          parcel,
+          { normalizedParcel: { id: "conflict" } },
+          {},
+        ]),
+        (e) => e.code === "40001",
+      );
+      assert.equal((await checkout(request)).body.available, true);
+      pass(
+        "Legacy bookmark denied, repaired on exact map selection, other saved data preserved, concurrent overwrite rejected",
+      );
+    }
     const handoff = await checkout({
       ...brief,
       parcelId: parcel,
@@ -187,9 +337,78 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
     });
     assert.equal(handoff.status, 200);
     const request = handoff.body.reviewRequestId;
-    assert.equal(new URL(handoff.body.url).searchParams.get("client_reference_id"), request);
+    if (pilot) {
+      assert.equal(request, pilotRequest);
+      assert.equal((await checkout({ ...brief, parcelId: parcel })).status, 403);
+      await asService();
+      await assert.rejects(
+        query(
+          "insert into public.human_review_requests(id,user_id,parcel_id,focus,scope_acknowledged_at) values ($1,$2,$3,'property_check',now())",
+          [request, customer, parcel],
+        ),
+        (e) => e.code === "23505",
+      );
+      pass("Invitation is consumed once and database refuses a second reservation");
+    }
+    if (pilot) {
+      assert.equal(handoff.body.sessionId, "cs_live_isolatedJourney");
+      assert.equal(
+        handoff.body.url,
+        "https://checkout.stripe.com/c/pay/cs_live_isolatedJourney#fixture",
+      );
+    } else assert.equal(new URL(handoff.body.url).searchParams.get("client_reference_id"), request);
     load("supabase/functions/easy-erf-stripe-webhook/index.ts");
-    const event = { client_reference_id: request, id: "cs_test_isolated_journey" };
+    const event = { id: "cs_test_isolated_journey", ...pilotEvent, client_reference_id: request };
+    if (pilot) {
+      await actor(null);
+      const access = await one(
+        "select has_function_privilege('authenticated',p.oid,'execute') as buyer,has_function_privilege('anon',p.oid,'execute') as guest,has_function_privilege('service_role',p.oid,'execute') as service from pg_proc p where proname='record_easy_erf_hosted_payment'",
+      );
+      assert.deepEqual(access, { buyer: false, guest: false, service: true });
+      const args = {
+        p_request_id: request,
+        p_session_id: event.id,
+        p_price_id: "price_fixture",
+        p_catalog_link_id: "plink_fixture",
+        p_event_id: "evt_fixture",
+        p_intent_id: "pi_fixture",
+        p_customer_id: null,
+        p_email: "other@example.invalid",
+        p_name: null,
+        p_user_id: customer,
+        p_parcel_id: parcel,
+        p_amount: 99900,
+        p_currency: "zar",
+        p_reference: "Erf " + erf + " · Portion 0 · " + parcel,
+      };
+      for (const patch of [
+        { p_reference: "Erf " + erf + " · Portion 1 · " + parcel },
+        { p_session_id: "cs_live_other" },
+        { p_user_id: other },
+        { p_price_id: "price_other" },
+        { p_request_id: other },
+        { p_parcel_id: "csg:lpi:c00000010000004300000" },
+        { p_amount: 99800 },
+        { p_currency: "usd" },
+      ]) {
+        await assert.rejects(
+          admin.rpc("record_easy_erf_hosted_payment", { ...args, ...patch }),
+          (e) => /binding mismatch|no rows/.test(e.message),
+        );
+      }
+      assert.equal(
+        (
+          await one(
+            "select count(*)::int n from public.report_orders where provider_order_ref=$1",
+            [event.id],
+          )
+        ).n,
+        0,
+      );
+      pass(
+        "Server-only hosted payment rejected the wrong session, buyer, plot, brief, price, amount and currency before recording",
+      );
+    }
     const first = await webhook(event);
     assert.equal(first.status, 200);
     const order = first.body.orderId;
@@ -214,15 +433,21 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
     const paidSummary = (await summaries())[0];
     const paid = await getOrder();
     assert.equal(paid.length, 1);
+    if (pilot) {
+      assert.equal(paid[0].payload.checkoutSource, "hosted_session");
+      assert.equal(paid[0].payload.stripePriceId, "price_fixture");
+      assert.ok(!("stripePaymentLinkId" in paid[0].payload));
+      assert.equal(paid[0].review_request_id, request);
+    }
     assert.ok(
       matchesCheckout(
-        { owner: customer, request, parcel, mode: "test", started: Date.now() },
+        { owner: customer, request, parcel, mode: pilot ? "live" : "test", started: Date.now() },
         paidSummary,
       ),
     );
     assert.ok(
       matchesCheckout(
-        { owner: customer, request, parcel, mode: "test", started: Date.now() },
+        { owner: customer, request, parcel, mode: pilot ? "live" : "test", started: Date.now() },
         paid[0],
       ),
     );
@@ -249,7 +474,7 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
     };
     const start = await read();
     const content = {
-      bottomLine: "Synthetic reviewer summary for plot 42.",
+      bottomLine: "Synthetic reviewer summary for plot " + erf + ".",
       known: ["Synthetic map verified."],
       potential: ["Plans need verification."],
       risks: ["No site survey."],
@@ -410,6 +635,7 @@ export async function runJourney({ load, reset, admin, checkout, webhook, brief 
       JSON.stringify(
         {
           checks,
+          simulatedPilot: Boolean(pilot),
           matchedOrders: paid.length,
           providerCalls: 0,
           actualCharges: 0,

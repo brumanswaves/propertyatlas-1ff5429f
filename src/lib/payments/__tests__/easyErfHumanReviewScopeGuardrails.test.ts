@@ -101,9 +101,9 @@ describe("Easy Erf controlled paid investigation contract", () => {
     );
     expect(validateHumanReviewInvestigationChecklist(resolved)).toMatchObject({ ok: true });
     expect(isHumanReviewInvestigationChecklistResolved(resolved)).toBe(true);
-    expect(
-      parseHumanReviewInvestigationChecklist({ investigationChecklist: resolved }),
-    ).toEqual(resolved);
+    expect(parseHumanReviewInvestigationChecklist({ investigationChecklist: resolved })).toEqual(
+      resolved,
+    );
 
     expect(
       validateHumanReviewInvestigationChecklist({
@@ -126,24 +126,72 @@ describe("Easy Erf controlled paid investigation contract", () => {
   });
 
   it("accepts context but refuses unsupported or scope-expanding checkout briefs", () => {
-    expect(validateHumanReviewCheckoutRequest({ focus: "property_check", context: "Considering buying the erf.", scopeAcknowledged: true })).toMatchObject({ ok: true });
-    expect(validateHumanReviewCheckoutRequest({ focus: "legal_advice", context: "Tell me my legal rights.", scopeAcknowledged: true })).toMatchObject({ ok: false });
-    expect(validateHumanReviewCheckoutRequest({ focus: "intended_use", intendedUse: null, scopeAcknowledged: true })).toMatchObject({ ok: false });
-    expect(validateHumanReviewCheckoutRequest({ focus: "property_check", intendedUse: "second_dwelling", scopeAcknowledged: true })).toMatchObject({ ok: false });
-    expect(validateHumanReviewCheckoutRequest({ focus: "property_check", context: "x".repeat(501), scopeAcknowledged: true })).toMatchObject({ ok: false });
-    expect(validateHumanReviewCheckoutRequest({ focus: "property_check", context: "Brief context only.", scopeAcknowledged: false })).toMatchObject({ ok: false });
+    expect(
+      validateHumanReviewCheckoutRequest({
+        focus: "property_check",
+        context: "Considering buying the erf.",
+        scopeAcknowledged: true,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      validateHumanReviewCheckoutRequest({
+        focus: "legal_advice",
+        context: "Tell me my legal rights.",
+        scopeAcknowledged: true,
+      }),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateHumanReviewCheckoutRequest({
+        focus: "intended_use",
+        intendedUse: null,
+        scopeAcknowledged: true,
+      }),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateHumanReviewCheckoutRequest({
+        focus: "property_check",
+        intendedUse: "second_dwelling",
+        scopeAcknowledged: true,
+      }),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateHumanReviewCheckoutRequest({
+        focus: "property_check",
+        context: "x".repeat(501),
+        scopeAcknowledged: true,
+      }),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateHumanReviewCheckoutRequest({
+        focus: "property_check",
+        context: "Brief context only.",
+        scopeAcknowledged: false,
+      }),
+    ).toMatchObject({ ok: false });
   });
 
   it("requires a structured five-part founder report instead of arbitrary prose", () => {
-    expect(validateHumanReviewReportContent({
-      bottomLine: "Evidence supports a working conclusion with municipal confirmation still required.",
-      known: ["The official parcel identity is supported."],
-      potential: ["Available planning evidence suggests a residential use may be relevant."],
-      risks: ["A planning confirmation remains outstanding."],
-      unknowns: ["No approved building plan was reviewed."],
-      nextSteps: ["Confirm the planning position with the municipality or town planner."],
-    })).toMatchObject({ ok: true });
-    expect(validateHumanReviewReportContent({ bottomLine: "", known: [], potential: [], risks: [], unknowns: [], nextSteps: [] })).toMatchObject({ ok: false });
+    expect(
+      validateHumanReviewReportContent({
+        bottomLine:
+          "Evidence supports a working conclusion with municipal confirmation still required.",
+        known: ["The official parcel identity is supported."],
+        potential: ["Available planning evidence suggests a residential use may be relevant."],
+        risks: ["A planning confirmation remains outstanding."],
+        unknowns: ["No approved building plan was reviewed."],
+        nextSteps: ["Confirm the planning position with the municipality or town planner."],
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      validateHumanReviewReportContent({
+        bottomLine: "",
+        known: [],
+        potential: [],
+        risks: [],
+        unknowns: [],
+        nextSteps: [],
+      }),
+    ).toMatchObject({ ok: false });
   });
 
   it("keeps customer copy inside due-diligence scope while making the paid product a full standard investigation", () => {
@@ -154,12 +202,18 @@ describe("Easy Erf controlled paid investigation contract", () => {
     expect(pricing).toContain("{HUMAN_REVIEW_SCOPE_ACKNOWLEDGEMENT}");
     expect(pricing).toContain("scopeAcknowledged");
     expect(pricing).toContain("HUMAN_REVIEW_NOT_INCLUDED.map");
-    expect(pricing).toContain("does not invent a construction quotation or per-m² build-cost estimate");
-    expect(HUMAN_REVIEW_SCOPE_BOUNDARY).toContain("does not provide legal, tax, engineering, architectural, valuation");
+    expect(pricing).toContain(
+      "does not invent a construction quotation or per-m² build-cost estimate",
+    );
+    expect(HUMAN_REVIEW_SCOPE_BOUNDARY).toContain(
+      "does not provide legal, tax, engineering, architectural, valuation",
+    );
     expect(HUMAN_REVIEW_SCOPE_BOUNDARY).toContain("buy / do-not-buy recommendation");
     expect(HUMAN_REVIEW_SCOPE_ACKNOWLEDGEMENT).toContain("not legal, engineering");
     expect(HUMAN_REVIEW_NOT_INCLUDED).toContain("Formal property valuations");
-    expect(HUMAN_REVIEW_NOT_INCLUDED).toContain("Construction quotations or Easy Erf-generated build-cost estimates");
+    expect(HUMAN_REVIEW_NOT_INCLUDED).toContain(
+      "Construction quotations or Easy Erf-generated build-cost estimates",
+    );
     expect(pricing).not.toMatch(/what do you want to know/i);
     expect(pricing).not.toMatch(/ask us anything/i);
   });
@@ -175,12 +229,24 @@ describe("Easy Erf controlled R999 payment handoff", () => {
     expect(checkout).toContain('.from("human_review_requests")');
     expect(checkout).toContain("user_id: user.id");
     expect(checkout).toContain("scope_acknowledged_at: new Date().toISOString()");
-    expect(checkout).toContain('verifiedUrl.searchParams.set("client_reference_id", requestRow.id)');
+    expect(checkout).toContain(
+      'verifiedUrl.searchParams.set("client_reference_id", requestRow.id)',
+    );
     expect(checkout).toContain("link.livemode");
     expect(checkout).toContain("inspectEasyErfPaymentLink(");
     expect(checkout).toContain('expand: ["data.price.currency_options"]');
     expect(checkout).toContain("lineItems.has_more === false");
-    expect(checkout).not.toContain("checkout.sessions.create");
+    // LIVE uses one hosted Session per reserved brief. The shared link stays closed.
+    expect(checkout.match(/stripe\.checkout\.sessions\.create\(/g)).toHaveLength(1);
+    expect(checkout.indexOf('status: "checkout_started"')).toBeLessThan(
+      checkout.indexOf("stripe.checkout.sessions.create("),
+    );
+    expect(checkout).toContain('idempotencyKey: "easy-erf-review-" + requestRow.id');
+    expect(checkout).toContain("adaptive_pricing: { enabled: false }");
+    expect(checkout).toContain("stripe_checkout_session_id: session.id");
+    expect(checkout).toContain("client_reference_id: requestRow.id");
+    expect(checkout).not.toContain("paymentLinks.update");
+    expect(checkout).not.toContain("paymentLinks.create");
     expect(checkout).not.toContain("paymentIntents.create");
   });
 
@@ -189,27 +255,41 @@ describe("Easy Erf controlled R999 payment handoff", () => {
     expect(webhook).toContain('.select("id,user_id,parcel_id,property_reference_hint")');
     expect(webhook).toContain("reviewRequest?.user_id ?? null");
     expect(webhook).toContain('admin.rpc("attach_easy_erf_human_review_request"');
-    expect(webhook.indexOf('admin.rpc(\n    "record_easy_erf_stripe_payment"')).toBeLessThan(webhook.indexOf('admin.rpc("attach_easy_erf_human_review_request"'));
+    const record = webhook.search(/admin\.rpc\(\s*"record_easy_erf_stripe_payment"/);
+    const attach = webhook.search(/admin\.rpc\(\s*"attach_easy_erf_human_review_request"/);
+    expect(record).toBeGreaterThan(-1);
+    expect(attach).toBeGreaterThan(record);
+    expect(webhook).toContain('admin.rpc("record_easy_erf_hosted_payment"');
     expect(webhook).toContain("controlledReviewBrief: Boolean(reviewRequest)");
   });
 
   it("keeps the pre-checkout brief service-role-only at the database boundary", () => {
-    expect(migration).toContain("alter table public.human_review_requests enable row level security");
-    expect(migration).toContain("revoke all on table public.human_review_requests from public, anon, authenticated");
-    expect(migration).toContain("grant select, insert, update, delete on table public.human_review_requests to service_role");
+    expect(migration).toContain(
+      "alter table public.human_review_requests enable row level security",
+    );
+    expect(migration).toContain(
+      "revoke all on table public.human_review_requests from public, anon, authenticated",
+    );
+    expect(migration).toContain(
+      "grant select, insert, update, delete on table public.human_review_requests to service_role",
+    );
     expect(migration).toContain("user_id uuid null references auth.users(id) on delete set null");
     expect(migration).toContain("scope_acknowledged_at timestamptz not null");
     expect(migration).toContain("review_scope_acknowledged_at timestamptz null");
     expect(migration).not.toContain("before_i_buy");
-    expect(migration).toContain("revoke all on function public.attach_easy_erf_human_review_request(uuid, uuid)\nfrom public, anon, authenticated");
-    expect(migration).toContain("grant execute on function public.attach_easy_erf_human_review_request(uuid, uuid)\nto service_role");
+    expect(migration).toContain(
+      "revoke all on function public.attach_easy_erf_human_review_request(uuid, uuid)\nfrom public, anon, authenticated",
+    );
+    expect(migration).toContain(
+      "grant execute on function public.attach_easy_erf_human_review_request(uuid, uuid)\nto service_role",
+    );
   });
 });
 
 describe("Done-for-You appears where users actually work", () => {
   it("keeps the takeover CTA inside the workbench and the self-service report", () => {
     expect(workbench).toContain("<HumanReviewTakeoverCard");
-    expect(workbench).toContain('source={`workbench-${tab}`}');
+    expect(workbench).toContain("source={`workbench-${tab}`}");
     expect(dossier).toContain("<HumanReviewTakeoverCard");
     expect(dossier).toContain('source="self-service-report"');
   });
@@ -228,9 +308,15 @@ describe("Human-Reviewed report delivery and founder authority", () => {
   it("renders the finished investigation as a web report and keeps PDF secondary", () => {
     expect(orders).toContain("<HumanReviewedReport");
     expect(orders).toContain('downloading ? "Preparing PDF…" : "Download PDF"');
-    expect(orders).toContain("This order opens as an interactive web report. Any attached PDF is a secondary export.");
-    expect(migration).toContain("A structured Human Review web report is required before marking ready");
-    expect(migration).toContain("pdf_storage_path = coalesce(v_expected_pdf_path, v_order.pdf_storage_path)");
+    expect(orders).toContain(
+      "This order opens as an interactive web report. Any attached PDF is a secondary export.",
+    );
+    expect(migration).toContain(
+      "A structured Human Review web report is required before marking ready",
+    );
+    expect(migration).toContain(
+      "pdf_storage_path = coalesce(v_expected_pdf_path, v_order.pdf_storage_path)",
+    );
     expect(founderFulfillment).not.toContain("pdfStoragePath is required for mark_ready");
     expect(founderQueue).toContain("Mark this exact report ready");
   });
@@ -238,10 +324,14 @@ describe("Human-Reviewed report delivery and founder authority", () => {
   it("persists operational checklist state without adding a second evidence model or founder notes", () => {
     expect(founderEditor).toContain("Standard done-for-you investigation checklist");
     expect(founderEditor).toContain('"save_checklist"');
-    expect(founderEditor).toContain("Delivery remains blocked while any item is Pending or Blocked");
+    expect(founderEditor).toContain(
+      "Delivery remains blocked while any item is Pending or Blocked",
+    );
     expect(founderEditor).toMatch(/This does not\s+create a second evidence model/);
     expect(founderEditor).not.toContain("checklistNotes");
-    expect(founderContent).toContain('const ALLOWED_ACTIONS = new Set(["save_report", "save_checklist"])');
+    expect(founderContent).toContain(
+      'const ALLOWED_ACTIONS = new Set(["save_report", "save_checklist"])',
+    );
     expect(founderContent).toContain("investigationChecklist: checklistValidation.checklist");
     expect(founderContent).not.toContain("checklistNotes");
   });
@@ -256,15 +346,11 @@ describe("Human-Reviewed report delivery and founder authority", () => {
     expect(checklistMigration).toContain(
       "create trigger enforce_easy_erf_review_delivery_readiness",
     );
-    expect(checklistMigration).toContain(
-      "before update of status, status_enum, review_content",
-    );
+    expect(checklistMigration).toContain("before update of status, status_enum, review_content");
     expect(checklistMigration).toContain(
       "Every standard investigation checklist item must be complete or not applicable before marking ready",
     );
-    expect(humanReviewWorkflow).toContain(
-      "supabase/functions/easy-erf-founder-fulfillment/**",
-    );
+    expect(humanReviewWorkflow).toContain("supabase/functions/easy-erf-founder-fulfillment/**");
     expect(humanReviewWorkflow).toContain(
       "20260903111500_require_resolved_founder_investigation_checklist.sql",
     );
@@ -274,11 +360,15 @@ describe("Human-Reviewed report delivery and founder authority", () => {
   });
 
   it("requires authenticated founder admin authorization before structured report writes", () => {
-    expect(config).toMatch(/\[functions\.easy-erf-founder-review-content\][\s\S]*verify_jwt = true/);
+    expect(config).toMatch(
+      /\[functions\.easy-erf-founder-review-content\][\s\S]*verify_jwt = true/,
+    );
     expect(founderContent).toContain("userClient.auth.getUser()");
     expect(founderContent).toContain('userClient.rpc("has_role"');
     expect(founderContent).toContain('_role: "admin"');
-    expect(founderContent.indexOf('userClient.rpc("has_role"')).toBeLessThan(founderContent.indexOf("createClient(supabaseUrl, serviceRoleKey"));
+    expect(founderContent.indexOf('userClient.rpc("has_role"')).toBeLessThan(
+      founderContent.indexOf("createClient(supabaseUrl, serviceRoleKey"),
+    );
     expect(founderQueue).toContain("<FounderHumanReviewEditor");
     expect(founderQueue).toContain("Customer emphasis");
     expect(founderEditor).toContain("Standard done-for-you investigation checklist");

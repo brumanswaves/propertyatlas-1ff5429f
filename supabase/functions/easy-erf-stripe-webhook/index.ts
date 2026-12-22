@@ -1,7 +1,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2.108.0";
 import Stripe from "npm:stripe@22.6.0";
+import { readPilot, withinPilot, hostedOffer } from "../_shared/easyErfR999Pilot.ts";
 
 import {
+  checkoutParcelNumbers,
   parseAcceptedPaymentLinkIds,
   parseCanonicalParcelId,
   parseStandaloneErfNumber,
@@ -39,9 +41,7 @@ function requiredEnv(name: string): string | null {
 function looksLikeUuid(value: string | null): value is string {
   return Boolean(
     value &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        value,
-      ),
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value),
   );
 }
 
@@ -67,10 +67,7 @@ type AccountMatch = {
 
 function savedPropertyFilters(erfNumber: string): Array<Record<string, string | number>> {
   const numeric = Number(erfNumber);
-  const filters: Array<Record<string, string | number>> = [
-    { erfNumber },
-    { erf: erfNumber },
-  ];
+  const filters: Array<Record<string, string | number>> = [{ erfNumber }, { erf: erfNumber }];
   if (Number.isSafeInteger(numeric)) {
     filters.push({ erfNumber: numeric }, { erf: numeric });
   }
@@ -282,6 +279,81 @@ Deno.serve(async (request: Request) => {
     return json({ received: true, recorded: false, reason: "event_not_used", requestId });
   }
 
+  const session = event.data.object as Stripe.Checkout.Session;
+  // Hosted sessions have no Payment Link. Only our signed offer can enter
+  // this path. The DB then locks and verifies the exact pre-bound session.
+  if (session.metadata?.offer === hostedOffer) {
+    if (session.payment_status !== "paid") {
+      return json({ received: true, recorded: false, reason: "payment_not_settled", requestId });
+    }
+    const pilot = readPilot(requiredEnv("EASY_ERF_R999_PILOT"), acceptedPaymentLinkIds);
+    const numbers = pilot && checkoutParcelNumbers(pilot.parcelId);
+    const email = (session.customer_details?.email || session.customer_email || "")
+      .trim()
+      .toLowerCase();
+    const intent =
+      typeof session.payment_intent === "string"
+        ? session.payment_intent
+        : session.payment_intent?.id;
+    if (
+      !pilot ||
+      !numbers ||
+      !email ||
+      !intent ||
+      session.object !== "checkout.session" ||
+      session.mode !== "payment" ||
+      session.status !== "complete" ||
+      session.payment_link !== null ||
+      !/^cs_live_[A-Za-z0-9]+$/.test(session.id) ||
+      event.livemode !== true ||
+      session.livemode !== true ||
+      session.client_reference_id !== pilot.requestId ||
+      session.metadata.price !== pilot.priceId ||
+      !withinPilot(pilot, session.created * 1000) ||
+      session.amount_total !== 99900 ||
+      session.amount_subtotal !== 99900 ||
+      session.currency !== "zar" ||
+      session.total_details?.amount_discount !== 0 ||
+      session.total_details.amount_tax !== 0 ||
+      (session.total_details.amount_shipping ?? 0) !== 0 ||
+      session.currency_conversion != null ||
+      session.presentment_details != null ||
+      session.adaptive_pricing?.enabled === true
+    ) {
+      log("hosted_payment_needs_reconciliation", requestId, { eventId: event.id });
+      return json(
+        { received: false, recorded: false, error: "Payment needs review.", requestId },
+        409,
+      );
+    }
+    const admin = createAdminClient(supabaseUrl, serviceRoleKey);
+    const { data: orderId, error } = await admin.rpc("record_easy_erf_hosted_payment", {
+      p_request_id: pilot.requestId,
+      p_session_id: session.id,
+      p_price_id: pilot.priceId,
+      p_reference: "Erf " + numbers.erf + " · Portion " + pilot.portion + " · " + pilot.parcelId,
+      p_catalog_link_id: pilot.linkId,
+      p_event_id: event.id,
+      p_intent_id: intent,
+      p_customer_id:
+        typeof session.customer === "string" ? session.customer : (session.customer?.id ?? null),
+      p_email: email,
+      p_name: session.customer_details?.name ?? null,
+      p_amount: session.amount_total,
+      p_currency: session.currency,
+      p_user_id: pilot.ownerId,
+      p_parcel_id: pilot.parcelId,
+    });
+    if (error || typeof orderId !== "string") {
+      log("hosted_binding_failed", requestId, { eventId: event.id });
+      return json(
+        { received: false, recorded: false, error: "Could not match this payment.", requestId },
+        503,
+      );
+    }
+    return json({ received: true, recorded: true, orderId, requestId });
+  }
+
   const validation = validateEasyErfCheckoutSession(event.data.object, acceptedPaymentLinkIds);
 
   if (!validation.ok) {
@@ -311,22 +383,53 @@ Deno.serve(async (request: Request) => {
     return json({ received: true, recorded: false, reason: validation.reason, requestId });
   }
 
+  // Never attach a LIVE payment from a copied legacy link via an email or erf number.
+  if (
+    event.livemode ||
+    validation.order.livemode ||
+    requiredEnv("EASY_ERF_R999_CHECKOUT_MODE")?.toLowerCase() === "live"
+  ) {
+    log("unexpected_link_payment", requestId, { eventId: event.id });
+    return json(
+      { received: false, recorded: false, error: "Payment needs review.", requestId },
+      409,
+    );
+  }
+
   const order = validation.order;
   const admin = createAdminClient(supabaseUrl, serviceRoleKey);
   const reviewRequest = await resolveHumanReviewRequest(admin, order.clientReferenceId, requestId);
   // Only a successful, empty lookup can fall back to a legacy checkout.
   // A transient read failure must not attach payment via the payer's email.
   if (reviewRequest === "unavailable") {
-    return json({ received: false, recorded: false, error: "Could not check the investigation request.", requestId }, 503);
+    return json(
+      {
+        received: false,
+        recorded: false,
+        error: "Could not check the investigation request.",
+        requestId,
+      },
+      503,
+    );
   }
-  if (reviewRequest && (!reviewRequest.user_id || !reviewRequest.parcel_id ||
-      reviewRequest.id.toLowerCase() !== order.clientReferenceId?.toLowerCase())) {
-    return json({ received: false, recorded: false, error: "Investigation account or property unavailable.", requestId }, 409);
+  if (
+    reviewRequest &&
+    (!reviewRequest.user_id ||
+      !reviewRequest.parcel_id ||
+      reviewRequest.id.toLowerCase() !== order.clientReferenceId?.toLowerCase())
+  ) {
+    return json(
+      {
+        received: false,
+        recorded: false,
+        error: "Investigation account or property unavailable.",
+        requestId,
+      },
+      409,
+    );
   }
   const propertyReference =
-    reviewRequest?.property_reference_hint?.trim() ||
-    order.propertyReference?.trim() ||
-    null;
+    reviewRequest?.property_reference_hint?.trim() || order.propertyReference?.trim() || null;
 
   if (!propertyReference) {
     log("property_reference_missing", requestId, {
@@ -365,26 +468,23 @@ Deno.serve(async (request: Request) => {
     });
   }
 
-  const { data: orderId, error: recordError } = await admin.rpc(
-    "record_easy_erf_stripe_payment",
-    {
-      p_provider_order_ref: order.checkoutSessionId,
-      p_event_id: event.id,
-      p_payment_link_id: order.paymentLinkId,
-      p_payment_intent_id: order.paymentIntentId,
-      p_customer_id: order.customerId,
-      p_client_reference_id: order.clientReferenceId,
-      p_customer_email: order.customerEmail,
-      p_customer_name: order.customerName,
-      p_property_reference: propertyReference,
-      p_investigation_request: order.investigationRequest,
-      p_currency: order.currency,
-      p_amount_total: order.amountTotal,
-      p_livemode: order.livemode,
-      p_matched_user_id: accountMatch.userId,
-      p_matched_parcel_id: accountMatch.parcelId,
-    },
-  );
+  const { data: orderId, error: recordError } = await admin.rpc("record_easy_erf_stripe_payment", {
+    p_provider_order_ref: order.checkoutSessionId,
+    p_event_id: event.id,
+    p_payment_link_id: order.paymentLinkId,
+    p_payment_intent_id: order.paymentIntentId,
+    p_customer_id: order.customerId,
+    p_client_reference_id: order.clientReferenceId,
+    p_customer_email: order.customerEmail,
+    p_customer_name: order.customerName,
+    p_property_reference: propertyReference,
+    p_investigation_request: order.investigationRequest,
+    p_currency: order.currency,
+    p_amount_total: order.amountTotal,
+    p_livemode: order.livemode,
+    p_matched_user_id: accountMatch.userId,
+    p_matched_parcel_id: accountMatch.parcelId,
+  });
 
   if (recordError || typeof orderId !== "string") {
     log("order_record_failed", requestId, {

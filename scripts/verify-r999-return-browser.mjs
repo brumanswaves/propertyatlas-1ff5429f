@@ -11,7 +11,10 @@ const { paid, awaitingDelivery, readySummary, ready, version } = JSON.parse(
 const base = process.env.EASY_ERF_BROWSER_BASE_URL || "http://127.0.0.1:4173";
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
 assert.equal(paid.user_id, "22222222-2222-4222-8222-222222222222");
-assert.equal(ready.payload.stripeCheckoutSessionId, "cs_test_isolated_journey");
+assert.equal(
+  ready.payload.stripeCheckoutSessionId,
+  paid.payload.livemode ? "cs_live_isolatedJourney" : "cs_test_isolated_journey",
+);
 assert.equal(ready.id, paid.id);
 assert.equal(ready.review_content.combinedReviewVersionId, version.id);
 const oldId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -49,11 +52,12 @@ const session = {
   expires_at: 4102444800,
   expires_in: 36000000,
 };
+const simulatePilot = paid.payload.livemode === true;
 const ref = {
   owner: buyer.id,
   request: paid.review_request_id,
   parcel: paid.parcel_id,
-  mode: "test",
+  mode: simulatePilot ? "live" : "test",
   started: Date.now(),
 };
 const checks = [],
@@ -109,6 +113,21 @@ try {
           );
           return json(rows);
         }
+        if (simulatePilot && url.pathname === "/functions/v1/easy-erf-r999-checkout") {
+          assert.equal(req.method(), "POST");
+          assert.deepEqual(req.postDataJSON(), {
+            action: "pilot_availability",
+            parcelId: paid.parcel_id,
+          });
+          return json({
+            ok: true,
+            available: true,
+            ownerId: buyer.id,
+            parcelId: paid.parcel_id,
+            property: paid.payload.propertyReference.split(" · csg:")[0],
+            remainingMs: 600000,
+          });
+        }
         assert.equal(req.method(), "GET");
         if (url.pathname.startsWith("/auth/v1/")) return json(buyer);
         if (url.pathname === "/rest/v1/report_orders") {
@@ -156,6 +175,17 @@ try {
       );
       await fits();
       pass("checkout closed with a valid plot");
+      if (simulatePilot) {
+        await page.goto(base + "/pricing?source=pilot&parcelId=" + paid.parcel_id);
+        await page.getByText(/Private invitation/).waitFor();
+        const order = page.getByRole("button", { name: /Investigate this property for me/ });
+        assert.equal(await order.isDisabled(), true);
+        await page.getByRole("button", { name: /Overall Property Check/ }).click();
+        await page.getByRole("checkbox").check();
+        assert.equal(await order.isEnabled(), true);
+        await screenshot("invited");
+        pass("private invitation shows verified plot and requires manual consent");
+      }
       await page.goto(base + "/orders?payment=received");
       const status = page
         .locator('[role="status"]')
@@ -178,7 +208,7 @@ try {
       };
       for (const bad of [
         { price_cents: 500 },
-        { payload: { ...paid.payload, livemode: true } },
+        { payload: { ...paid.payload, livemode: !simulatePilot } },
         { parcel_id: "different" },
       ]) {
         await reload([old, { ...paid, ...bad }]);
@@ -188,11 +218,13 @@ try {
       await unmatched();
       pass("wrong price, mode, plot and duplicate matches blocked");
       await reload([old, paid]);
-      await status.getByText(/Test order/).waitFor();
+      await status.getByText(simulatePilot ? /Payment recorded · R999/ : /Test order/).waitFor();
       assert.ok((await status.innerText()).includes(reference));
       assert.doesNotMatch(
         await page.locator("body").innerText(),
-        /Payment is confirmed and this property|Payment received/i,
+        simulatePilot
+          ? /Test order · no live payment/i
+          : /Payment is confirmed and this property|Payment received/i,
       );
       const bounds = await refresh.boundingBox();
       assert.ok(
@@ -204,7 +236,7 @@ try {
       await page.getByText("Human reviewer checks the file", { exact: true }).waitFor();
       await how.click();
       await screenshot("matched");
-      pass("delayed payment refresh matches exact order and distinguishes test mode");
+      pass("delayed payment refresh matches exact order and distinguishes the payment mode");
       await reload([old, awaitingDelivery]);
       await status.getByText("Your investigation is underway.").waitFor();
       assert.equal(

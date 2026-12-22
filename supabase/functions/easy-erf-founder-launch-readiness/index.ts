@@ -1,9 +1,11 @@
 import { createClient } from "npm:@supabase/supabase-js@2.108.0";
 import Stripe from "npm:stripe@22.6.0";
 
+import { readPilot, matchesPilotPrice } from "../_shared/easyErfR999Pilot.ts";
 import { parseAcceptedPaymentLinkIds } from "../_shared/easyErfStripePaymentContract.ts";
 import {
   buildEasyErfR999LaunchReadiness,
+  EASY_ERF_R999_RETURN_URL,
   classifyEasyErfStripeKey,
   inspectEasyErfPaymentLink,
   inspectEasyErfStripeAccount,
@@ -112,6 +114,7 @@ Deno.serve(async (request: Request) => {
     Deno.env.get("EASY_ERF_R999_PAYMENT_LINK_IDS"),
   );
 
+  const pilot = readPilot(Deno.env.get("EASY_ERF_R999_PILOT"), acceptedPaymentLinkIds);
   const environment = {
     checkoutMode,
     liveArmed,
@@ -154,14 +157,27 @@ Deno.serve(async (request: Request) => {
 
       for (const paymentLinkId of acceptedPaymentLinkIds) {
         try {
-          const link = await stripe.paymentLinks.retrieve(paymentLinkId, { expand: ["optional_items"] });
+          const link = await stripe.paymentLinks.retrieve(paymentLinkId, {
+            expand: ["optional_items"],
+          });
           const lineItems = await stripe.paymentLinks.listLineItems(paymentLinkId, {
             limit: 10,
             expand: ["data.price.currency_options"],
           });
           const inspection = inspectEasyErfPaymentLink(
-            link, lineItems.data, expectedLivemode, lineItems.has_more === false,
+            link,
+            lineItems.data,
+            expectedLivemode,
+            lineItems.has_more === false,
+            expectedLivemode ? "inactive_price_source" : "payment_link",
           );
+          if (expectedLivemode) {
+            inspection.inactivePriceSource = true;
+            inspection.contractValid =
+              inspection.contractValid &&
+              !!pilot &&
+              matchesPilotPrice(pilot, link, lineItems.data[0]?.price, EASY_ERF_R999_RETURN_URL);
+          }
 
           const currentScore =
             Number(inspection.contractValid) * 2 + Number(inspection.returnUrlValid);

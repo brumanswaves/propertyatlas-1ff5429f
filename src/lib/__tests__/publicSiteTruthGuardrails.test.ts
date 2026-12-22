@@ -111,7 +111,7 @@ describe("public Easy Erf product truth guardrails", () => {
     expect(checkout).toContain("EASY_ERF_R999_LIVE_ENABLED");
     expect(checkout).toContain("link.livemode !== expectedLivemode");
     expect(checkout).toMatch(
-      /if \(!inspectEasyErfPaymentLink\([\s\S]*?\)\.contractValid\) continue;/,
+      /if\s*\(\s*!inspectEasyErfPaymentLink\([\s\S]*?\)\.contractValid\s*\)\s*continue;/,
     );
     expect(checkout).toContain("lineItems.has_more === false");
     expect(checkout).toContain(

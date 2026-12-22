@@ -11,9 +11,7 @@ const migration = source(
 );
 const webhook = source("supabase/functions/easy-erf-stripe-webhook/index.ts");
 const checkout = source("supabase/functions/easy-erf-r999-checkout/index.ts");
-const paymentContract = source(
-  "supabase/functions/_shared/easyErfStripePaymentContract.ts",
-);
+const paymentContract = source("supabase/functions/_shared/easyErfStripePaymentContract.ts");
 const config = source("supabase/config.toml");
 const admin = source("src/routes/admin.tsx");
 const pricing = source("src/routes/pricing.tsx");
@@ -32,9 +30,7 @@ describe("Easy Erf Stripe payment authority", () => {
   });
 
   it("allows Stripe's trusted server path to write without trusting the browser", () => {
-    expect(migration).toMatch(
-      /create or replace function public\.record_easy_erf_stripe_payment/,
-    );
+    expect(migration).toMatch(/create or replace function public\.record_easy_erf_stripe_payment/);
     expect(migration).toMatch(/security definer/);
     expect(migration).toMatch(/revoke all on function public\.record_easy_erf_stripe_payment/);
     expect(migration).toMatch(
@@ -88,7 +84,7 @@ describe("Easy Erf signed Stripe webhook", () => {
     expect(webhook).toContain("human_review_owner_resolved");
     expect(webhook).toContain('.eq("email", order.customerEmail)');
     expect(webhook).not.toContain('.ilike("email", order.customerEmail)');
-    expect(webhook).toContain('admin.rpc(\n    "record_easy_erf_stripe_payment"');
+    expect(webhook).toMatch(/admin\.rpc\(\s*"record_easy_erf_stripe_payment"/);
     expect(webhook).not.toMatch(/user[_-]?id.*request\.json/i);
   });
 
@@ -98,7 +94,9 @@ describe("Easy Erf signed Stripe webhook", () => {
     expect(webhook).toContain("p_property_reference: propertyReference");
     expect(paymentContract).toContain("propertyReference: string | null");
     expect(paymentContract).toContain("New Human");
-    expect(paymentContract).toContain("Review checkouts keep property and review questions inside Easy Erf.");
+    expect(paymentContract).toContain(
+      "Review checkouts keep property and review questions inside Easy Erf.",
+    );
   });
 
   it("resolves a standalone erf using both numeric and legacy string saved-property values for legacy sessions", () => {
@@ -112,9 +110,7 @@ describe("Easy Erf signed Stripe webhook", () => {
   });
 
   it("exposes the webhook without weakening its authentication boundary", () => {
-    expect(config).toMatch(
-      /\[functions\.easy-erf-stripe-webhook\][\s\S]*verify_jwt = false/,
-    );
+    expect(config).toMatch(/\[functions\.easy-erf-stripe-webhook\][\s\S]*verify_jwt = false/);
     expect(webhook).toContain("Stripe signature was invalid.");
   });
 
@@ -146,7 +142,9 @@ describe("Easy Erf payment operations surfaces", () => {
 
   it("rejects checkout unless the brief carries a confirmed canonical parcel", () => {
     expect(checkout).toContain("isConfirmedParcelId(brief.parcelId)");
-    expect(checkout).toContain("Confirm the exact property on the Easy Erf map before starting Human Review checkout.");
+    expect(checkout).toContain(
+      "Confirm the exact property on the Easy Erf map before starting Human Review checkout.",
+    );
     expect(checkout).toContain("confirmedParcelId = brief.parcelId.trim()");
     expect(checkout).toContain("parcel_id: confirmedParcelId");
     expect(checkout).toContain("property_reference_hint: propertyReference");
@@ -158,7 +156,7 @@ describe("Easy Erf payment operations surfaces", () => {
     expect(pricing).toContain("Sign in before payment so the paid done-for-you investigation");
     expect(pricing).toContain("signedInEmail");
     expect(pricing).toContain("authReady && !signedInEmail");
-    expect(pricing).toContain('supabase.auth.getUser()');
+    expect(pricing).toContain("supabase.auth.getUser()");
     expect(pricing).toContain("SIGN_IN_REQUIRED_MESSAGE");
     expect(checkout).toContain("user_id: user.id");
     expect(checkout).toContain("scope_acknowledged_at: new Date().toISOString()");
@@ -192,7 +190,7 @@ describe("Easy Erf payment operations surfaces", () => {
     expect(admin).toContain("payload: unknown");
     expect(admin).toContain('orderPayloadText(order, "propertyReference")');
     expect(admin).toContain('orderPayloadText(order, "customerEmail")');
-    expect(admin).toContain('/admin/fulfillment#order-${order.id}');
+    expect(admin).toContain("/admin/fulfillment#order-${order.id}");
     expect(admin).toContain("Open investigation");
     expect(admin).toContain("Review next Done-for-You investigation");
   });

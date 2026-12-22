@@ -42,6 +42,7 @@ export type EasyErfLaunchEnvironment = {
 export type EasyErfPaymentLinkInspection = {
   contractValid: boolean;
   returnUrlValid: boolean;
+  inactivePriceSource?: boolean;
 };
 
 export type EasyErfWebhookInspection = {
@@ -106,7 +107,10 @@ type LineItemProbe = {
         billing_scheme?: string;
         custom_unit_amount?: unknown;
         transform_quantity?: unknown;
-        currency_options?: Record<string, { unit_amount?: number | null; custom_unit_amount?: unknown }>;
+        currency_options?: Record<
+          string,
+          { unit_amount?: number | null; custom_unit_amount?: unknown }
+        >;
       }
     | null;
 };
@@ -181,6 +185,7 @@ export function inspectEasyErfPaymentLink(
   lineItems: readonly LineItemProbe[],
   expectedLivemode: boolean,
   lineItemsComplete = true,
+  purpose: "payment_link" | "inactive_price_source" = "payment_link",
 ): EasyErfPaymentLinkInspection {
   const checkoutUrl = normalizeUrl(link.url);
   const price =
@@ -194,25 +199,38 @@ export function inspectEasyErfPaymentLink(
   const fixedTotal =
     link.allow_promotion_codes === false &&
     link.automatic_tax?.enabled === false &&
-    Array.isArray(link.shipping_options) && link.shipping_options.length === 0 &&
-    (link.optional_items === null || (Array.isArray(link.optional_items) && link.optional_items.length === 0)) &&
+    Array.isArray(link.shipping_options) &&
+    link.shipping_options.length === 0 &&
+    (link.optional_items === null ||
+      (Array.isArray(link.optional_items) && link.optional_items.length === 0)) &&
     (link.managed_payments === null || link.managed_payments?.enabled === false) &&
     (item?.adjustable_quantity === null || item?.adjustable_quantity?.enabled === false) &&
     item?.amount_subtotal === EASY_ERF_R999_AMOUNT_TOTAL &&
     item?.amount_total === EASY_ERF_R999_AMOUNT_TOTAL &&
-    item?.amount_tax === 0 && item?.amount_discount === 0 &&
+    item?.amount_tax === 0 &&
+    item?.amount_discount === 0 &&
     item?.currency?.toLowerCase() === EASY_ERF_R999_CURRENCY &&
     (item?.taxes === undefined || (Array.isArray(item.taxes) && item.taxes.length === 0)) &&
-    (item?.discounts === undefined || (Array.isArray(item.discounts) && item.discounts.length === 0)) &&
+    (item?.discounts === undefined ||
+      (Array.isArray(item.discounts) && item.discounts.length === 0)) &&
     price?.billing_scheme === "per_unit" &&
-    price?.custom_unit_amount === null && price?.transform_quantity === null &&
-    Boolean(price?.currency_options && !Array.isArray(price.currency_options) &&
-      Object.entries(price.currency_options).every(([currency, option]) =>
-        currency === EASY_ERF_R999_CURRENCY && option?.unit_amount === EASY_ERF_R999_AMOUNT_TOTAL &&
-        option?.custom_unit_amount === null));
+    price?.custom_unit_amount === null &&
+    price?.transform_quantity === null &&
+    Boolean(
+      price?.currency_options &&
+      !Array.isArray(price.currency_options) &&
+      Object.entries(price.currency_options).every(
+        ([currency, option]) =>
+          currency === EASY_ERF_R999_CURRENCY &&
+          option?.unit_amount === EASY_ERF_R999_AMOUNT_TOTAL &&
+          option?.custom_unit_amount === null,
+      ),
+    );
 
-  const contractValid = lineItemsComplete && fixedTotal &&
-    link.active === true &&
+  const contractValid =
+    lineItemsComplete &&
+    fixedTotal &&
+    link.active === (purpose === "payment_link") &&
     link.livemode === expectedLivemode &&
     checkoutUrl?.protocol === "https:" &&
     checkoutUrl.hostname === "buy.stripe.com" &&
@@ -356,15 +374,23 @@ export function buildEasyErfR999LaunchReadiness(input: {
     ),
     check(
       "accepted-payment-link",
-      "Accepted R999 Payment Link",
+      paymentLink?.inactivePriceSource
+        ? "R999 price for private checkout"
+        : "Accepted R999 Payment Link",
       environment.acceptedPaymentLinkCount > 0 && paymentLink?.contractValid === true
         ? "pass"
         : "fail",
-      paymentLink?.contractValid
-        ? `${environment.acceptedPaymentLinkCount} accepted Payment Link ID${environment.acceptedPaymentLinkCount === 1 ? " is" : "s are"} configured; a link matches a fixed one-time R999 ZAR total without tax, discounts, shipping, upsells or adjustable amounts in the expected mode.`
-        : environment.acceptedPaymentLinkCount === 0
-          ? "No accepted R999 Payment Link ID is configured."
-          : "The configured Payment Link could not be verified as active with a fixed R999 ZAR total, no total-changing options, and the expected mode. Missing observations also block checkout.",
+      paymentLink?.inactivePriceSource
+        ? paymentLink.contractValid
+          ? "The shared link is inactive. Private checkout uses the fixed R999 price. This check does not open payment."
+          : "Keep the shared link inactive and verify the exact invitation, return page and R999 price."
+        : paymentLink?.contractValid
+          ? `${environment.acceptedPaymentLinkCount} accepted Payment Link ID${environment.acceptedPaymentLinkCount === 1 ? " is" : "s are"} configured; a link matches a fixed one-time R999 ZAR total without tax, discounts, shipping, upsells or adjustable amounts in the expected mode.`
+          : environment.acceptedPaymentLinkCount === 0
+            ? "No accepted R999 Payment Link ID is configured."
+            : environment.checkoutMode === "live"
+              ? "The fixed price could not be verified. Keep the shared link inactive."
+              : "The configured Payment Link could not be verified as active with a fixed R999 ZAR total, no total-changing options, and the expected mode. Missing observations also block checkout.",
     ),
     check(
       "payment-return-url",
@@ -452,7 +478,7 @@ export function buildEasyErfR999LaunchReadiness(input: {
       "webhook-signature-match",
       "Webhook signing-secret match",
       "unknown",
-      "A read-only inspection can prove only that a secret exists. A controlled signed event is still required to prove that the Supabase secret matches this Stripe endpoint.",
+      "Check the signed notification receipt for the current endpoint separately. This page can only verify configuration.",
       { inspectable: false },
     ),
   ];

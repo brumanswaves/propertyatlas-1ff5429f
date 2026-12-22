@@ -33,12 +33,19 @@ const brief = {
 };
 function reset() {
   delete settings.EASY_ERF_R999_LIVE_ENABLED;
+  delete settings.EASY_ERF_R999_PILOT;
   settings.EASY_ERF_R999_CHECKOUT_MODE = "test";
   state = {
     calls: [],
+    reserved: new Set(),
+    expired: [],
+    minted: [],
+    sessionOverrides: {},
     inserts: [],
     rpcs: [],
-    linkOverrides: {}, itemOverrides: {}, priceOverrides: {},
+    linkOverrides: {},
+    itemOverrides: {},
+    priceOverrides: {},
     quantity: 1,
     hasMore: false,
     amount: 99900,
@@ -50,7 +57,15 @@ function reset() {
     insertError: false,
     attachError: false,
     recordError: false,
-    saved: { parcel_id: PARCEL, user_id: OWNER, identity: PARCEL, lpi: PARCEL.split(":")[2].toUpperCase(), source: "csg", erf: "42", portion: "0" },
+    saved: {
+      parcel_id: PARCEL,
+      user_id: OWNER,
+      identity: PARCEL,
+      lpi: PARCEL.split(":")[2].toUpperCase(),
+      source: "csg",
+      erf: "42",
+      portion: "0",
+    },
     lookupError: false,
   };
 }
@@ -65,8 +80,11 @@ class SyntheticStripe {
         active: state.active,
         livemode: state.mode,
         url: "https://buy.stripe.com/synthetic",
-        allow_promotion_codes: false, automatic_tax: { enabled: false },
-        shipping_options: [], optional_items: null, managed_payments: null,
+        allow_promotion_codes: false,
+        automatic_tax: { enabled: false },
+        shipping_options: [],
+        optional_items: null,
+        managed_payments: null,
         ...state.linkOverrides,
       };
       // Stripe omits includable optional_items unless explicitly expanded.
@@ -80,19 +98,73 @@ class SyntheticStripe {
         has_more: state.hasMore,
         data: [
           {
-            quantity: state.quantity, adjustable_quantity: null,
-            amount_subtotal: 99900, amount_total: 99900,
-            amount_tax: 0, amount_discount: 0, currency: "zar",
+            quantity: state.quantity,
+            adjustable_quantity: null,
+            amount_subtotal: 99900,
+            amount_total: 99900,
+            amount_tax: 0,
+            amount_discount: 0,
+            currency: "zar",
             ...state.itemOverrides,
             price: {
-              unit_amount: state.amount, currency: state.currency, type: "one_time",
-              billing_scheme: "per_unit", custom_unit_amount: null, transform_quantity: null,
+              unit_amount: state.amount,
+              currency: state.currency,
+              type: "one_time",
+              billing_scheme: "per_unit",
+              custom_unit_amount: null,
+              transform_quantity: null,
               currency_options: { zar: { unit_amount: 99900, custom_unit_amount: null } },
               ...state.priceOverrides,
             },
           },
         ],
       };
+    },
+  };
+  checkout = {
+    sessions: {
+      create: async (params, options) => {
+        const pilot = JSON.parse(settings.EASY_ERF_R999_PILOT);
+        assert.equal(params.client_reference_id, pilot.requestId);
+        assert.equal(options.idempotencyKey, "easy-erf-review-" + pilot.requestId);
+        assert.deepEqual(JSON.parse(JSON.stringify(params.line_items)), [
+          { price: "price_fixture", quantity: 1 },
+        ]);
+        assert.deepEqual(Array.from(params.payment_method_types), ["card"]);
+        assert.equal(params.mode, "payment");
+        assert.equal(params.currency, "zar");
+        assert.equal(params.adaptive_pricing.enabled, false);
+        assert.equal(params.allow_promotion_codes, false);
+        assert.equal(params.automatic_tax.enabled, false);
+        assert.equal(params.success_url, "https://easyerf.co.za/orders?payment=received");
+        assert.equal(params.cancel_url, "https://easyerf.co.za/orders");
+        assert.equal(params.metadata.offer, "easy_erf_r999_v1");
+        assert.equal(params.metadata.price, pilot.priceId);
+        assert.ok(!JSON.stringify(params).includes(pilot.parcelId));
+        assert.ok(!JSON.stringify(params).includes(pilot.ownerId));
+        assert.ok(!JSON.stringify(params).includes("@"));
+        const lifetime = params.expires_at - Math.floor(Date.now() / 1000);
+        assert.ok(lifetime >= 1800 && lifetime <= 1860);
+        state.minted.push(params);
+        if (state.createError) throw Error("synthetic outage");
+        return {
+          ...hosted(),
+          status: "open",
+          payment_status: "unpaid",
+          expires_at: params.expires_at,
+          payment_intent: null,
+          client_reference_id: params.client_reference_id,
+          success_url: params.success_url,
+          allow_promotion_codes: params.allow_promotion_codes,
+          adaptive_pricing: params.adaptive_pricing,
+          automatic_tax: params.automatic_tax,
+          url: "https://checkout.stripe.com/c/pay/cs_live_isolatedJourney#fixture",
+          ...state.sessionOverrides,
+        };
+      },
+      expire: async (id) => {
+        state.expired.push(id);
+      },
     },
   };
   webhooks = {
@@ -111,7 +183,15 @@ class SyntheticStripe {
 const admin = {
   auth: {
     getUser: async () => ({
-      data: { user: state.auth ? { id: OWNER, email: "owner@example.invalid" } : null },
+      data: {
+        user: state.auth
+          ? {
+              id: OWNER,
+              email: "owner@example.invalid",
+              email_confirmed_at: state.unconfirmed ? null : "synthetic",
+            }
+          : null,
+      },
       error: null,
     }),
   },
@@ -123,17 +203,29 @@ const admin = {
           assert.ok(!fields.includes("*") && !fields.split(",").includes("user_data"));
           return this;
         },
-        eq(column, value) { filters[column] = value; return this; },
+        eq(column, value) {
+          filters[column] = value;
+          return this;
+        },
         async maybeSingle() {
           assert.equal(filters.user_id, OWNER);
           assert.equal(filters.parcel_id, PARCEL);
-          return { data: state.saved, error: state.readError ? {code:"SYNTHETIC"} : null };
-        }
+          return { data: state.saved, error: state.readError ? { code: "SYNTHETIC" } : null };
+        },
       };
     }
     assert.equal(table, "human_review_requests", "No unrelated/private source reads");
-    let inserted;
+    let inserted, binding;
     const query = {
+      update(row) {
+        binding = row;
+        return query;
+      },
+      is(key, value) {
+        assert.equal(key, "stripe_checkout_session_id");
+        assert.equal(value, null);
+        return query;
+      },
       insert(row) {
         inserted = row;
         state.inserts.push(row);
@@ -143,18 +235,41 @@ const admin = {
         return query;
       },
       eq(key, value) {
+        if (binding && key !== "id") {
+          assert.equal(
+            value,
+            { user_id: OWNER, parcel_id: PARCEL, status: "checkout_started" }[key],
+          );
+          return query;
+        }
         assert.equal(key, "id");
         assert.equal(value, BRIEF);
         return query;
       },
       async single() {
+        if (binding) {
+          assert.ok(state.reserved.has(BRIEF));
+          assert.equal(binding.stripe_checkout_session_id, "cs_live_isolatedJourney");
+          assert.equal(binding.stripe_checkout_price_id, "price_fixture");
+          return state.bindError ? { error: {} } : { data: { id: BRIEF, ...binding }, error: null };
+        }
         assert.ok(inserted);
+        if (inserted.id) {
+          assert.equal(inserted.id, BRIEF);
+          if (state.reserved.has(inserted.id)) return { data: null, error: { code: "23505" } };
+          state.reserved.add(inserted.id);
+        }
         return {
           data: state.insertError ? null : { id: BRIEF },
           error: state.insertError ? {} : null,
         };
       },
       async maybeSingle() {
+        if (state.mode)
+          return {
+            data: state.reserved.has(BRIEF) ? { id: BRIEF } : null,
+            error: state.lookupError ? {} : null,
+          };
         return {
           data: state.lookupError
             ? null
@@ -162,7 +277,7 @@ const admin = {
                 id: state.mismatch ? ORDER : BRIEF,
                 user_id: OWNER,
                 parcel_id: PARCEL,
-                property_reference_hint: "Synthetic parcel",
+                property_reference_hint: state.hint || "Synthetic parcel",
               },
           error: state.lookupError ? { code: "SYNTHETIC" } : null,
         };
@@ -173,7 +288,11 @@ const admin = {
   async rpc(name, args) {
     state.rpcs.push({ name, args });
     assert.ok(
-      ["record_easy_erf_stripe_payment", "attach_easy_erf_human_review_request"].includes(name),
+      [
+        "record_easy_erf_stripe_payment",
+        "attach_easy_erf_human_review_request",
+        "record_easy_erf_hosted_payment",
+      ].includes(name),
     );
     const error = (name.startsWith("record_") ? state.recordError : state.attachError)
       ? { code: "SYNTHETIC" }
@@ -215,7 +334,10 @@ function load(path) {
       require: (name) => {
         if (name.startsWith("npm:@supabase/")) return { createClient: () => admin };
         if (name.startsWith("npm:stripe@")) return { __esModule: true, default: SyntheticStripe };
-        assert.ok(name.startsWith("../_shared/") || name === "./easyErfStripePaymentContract.ts", `Unexpected dependency ${name}`);
+        assert.ok(
+          name.startsWith("../_shared/") || name === "./easyErfStripePaymentContract.ts",
+          `Unexpected dependency ${name}`,
+        );
         return load(resolve(dirname(filename), name));
       },
     },
@@ -272,17 +394,32 @@ await check("scope/parcel/identity gates reject before any brief write", async (
   assert.equal(state.inserts.length, 0);
   assert.equal(state.calls.length, 0);
 });
-await check("no checkout unless the exact saved map record belongs to the signed-in buyer", async () => {
-  const original = state.saved;
-  for(const mismatch of [null, {identity:"wrong"}, {lpi:"unrelated"}, {lpi:null}, {portion:"999999"}, {user_id:ORDER}, {parcel_id:"other"}, {source:"manual"}, {erf:"43"}, {portion:"1"}]) {
-    state.saved = mismatch && {...original,...mismatch};
-    assert.equal((await checkout()).status,409);
-  }
-  state.saved=original; state.readError=true;
-  assert.equal((await checkout()).status,503);
-  assert.equal(state.calls.length,0);
-  assert.equal(state.inserts.length,0);
-});
+await check(
+  "no checkout unless the exact saved map record belongs to the signed-in buyer",
+  async () => {
+    const original = state.saved;
+    for (const mismatch of [
+      null,
+      { identity: "wrong" },
+      { lpi: "unrelated" },
+      { lpi: null },
+      { portion: "999999" },
+      { user_id: ORDER },
+      { parcel_id: "other" },
+      { source: "manual" },
+      { erf: "43" },
+      { portion: "1" },
+    ]) {
+      state.saved = mismatch && { ...original, ...mismatch };
+      assert.equal((await checkout()).status, 409);
+    }
+    state.saved = original;
+    state.readError = true;
+    assert.equal((await checkout()).status, 503);
+    assert.equal(state.calls.length, 0);
+    assert.equal(state.inserts.length, 0);
+  },
+);
 for (const [name, change] of [
   [
     "quantity two",
@@ -350,13 +487,14 @@ for (const [name, target, overrides] of [
   ["quantity transform", "priceOverrides", { transform_quantity: {} }],
   ["unexpanded currencies", "priceOverrides", { currency_options: undefined }],
   ["alternate currency", "priceOverrides", { currency_options: { usd: { unit_amount: 99900 } } }],
-]) await check(`checkout rejects ${name} before any brief insert or URL`, async () => {
-  state[target] = overrides;
-  const result = await checkout();
-  assert.equal(result.status, 503);
-  assert.equal(result.body.url, undefined);
-  assert.equal(state.inserts.length, 0);
-});
+])
+  await check(`checkout rejects ${name} before any brief insert or URL`, async () => {
+    state[target] = overrides;
+    const result = await checkout();
+    assert.equal(result.status, 503);
+    assert.equal(result.body.url, undefined);
+    assert.equal(state.inserts.length, 0);
+  });
 await check("unarmed/invalid mode cannot contact synthetic Stripe or write", async () => {
   for (const mode of ["live", "invalid"]) {
     settings.EASY_ERF_R999_CHECKOUT_MODE = mode;
@@ -371,6 +509,203 @@ await check("brief persistence failure never returns a checkout URL", async () =
   assert.equal(result.status, 500);
   assert.equal(result.body.url, undefined);
 });
+const inquiry = { action: "pilot_availability", parcelId: PARCEL };
+const now = Math.floor(Date.now() / 1000);
+function pilotConfig(overrides = {}) {
+  return JSON.stringify({
+    ownerId: OWNER,
+    parcelId: PARCEL,
+    portion: 0,
+    requestId: BRIEF,
+    opensAtMs: (now - 10) * 1000,
+    closesAtMs: (now + 890) * 1000,
+    linkId: "plink_fixture",
+    priceId: "price_fixture",
+    ...overrides,
+  });
+}
+function hosted() {
+  return {
+    object: "checkout.session",
+    id: "cs_live_isolatedJourney",
+    mode: "payment",
+    status: "complete",
+    livemode: true,
+    created: now,
+    payment_link: null,
+    client_reference_id: BRIEF,
+    amount_total: 99900,
+    amount_subtotal: 99900,
+    currency: "zar",
+    adaptive_pricing: { enabled: false },
+    metadata: { offer: "easy_erf_r999_v1", price: "price_fixture" },
+    payment_intent: "pi_fixture",
+    total_details: { amount_tax: 0, amount_discount: 0, amount_shipping: 0 },
+  };
+}
+function preparePilot() {
+  settings.EASY_ERF_R999_CHECKOUT_MODE = "live";
+  settings.EASY_ERF_R999_LIVE_ENABLED = "true";
+  settings.EASY_ERF_R999_PILOT = pilotConfig();
+  state.mode = true;
+  state.linkOverrides = {
+    id: "plink_fixture",
+    active: false,
+    restrictions: null,
+    after_completion: {
+      type: "redirect",
+      redirect: { url: "https://easyerf.co.za/orders?payment=received" },
+    },
+  };
+  state.priceOverrides = { id: "price_fixture", livemode: true, active: true };
+}
+await check(
+  "no URL, brief, provider call or availability outside the exact invitation",
+  async () => {
+    assert.equal((await checkout(inquiry)).body.available, false);
+    preparePilot();
+    settings.EASY_ERF_R999_LIVE_ENABLED = "false";
+    assert.equal((await checkout(inquiry)).body.available, false);
+    assert.equal((await checkout()).status, 503);
+    preparePilot();
+    for (const config of [
+      undefined,
+      "{",
+      "null",
+      pilotConfig({ ownerId: ORDER }),
+      pilotConfig({ parcelId: PARCEL.replace("42", "43") }),
+      pilotConfig({ portion: 1 }),
+      pilotConfig({ requestId: OWNER }),
+      pilotConfig({ linkId: "plink_other" }),
+      pilotConfig({ opensAtMs: (now + 60) * 1000 }),
+      pilotConfig({ closesAtMs: now * 1000 }),
+      pilotConfig({ closesAtMs: (now + 891) * 1000 }),
+      pilotConfig({ closesAtMs: "tomorrow" }),
+    ]) {
+      settings.EASY_ERF_R999_PILOT = config;
+      assert.deepEqual((await checkout(inquiry)).body, { ok: true, available: false });
+      assert.equal((await checkout()).status, 403);
+    }
+    preparePilot();
+    state.unconfirmed = true;
+    assert.equal((await checkout()).status, 403);
+    state.unconfirmed = false;
+    state.lookupError = true;
+    assert.equal((await checkout(inquiry)).body.available, false);
+    assert.equal((await checkout()).status, 403);
+    assert.equal(state.calls.length + state.inserts.length, 0);
+  },
+);
+await check(
+  "invitation lookup reads the exact saved plot without consent, URL or writes",
+  async () => {
+    preparePilot();
+    assert.equal((await checkout(inquiry, "")).status, 401);
+    assert.equal((await checkout({ ...inquiry, ...brief })).status, 400);
+    const { body } = await checkout(inquiry);
+    assert.deepEqual(Object.keys(body).sort(), [
+      "available",
+      "ok",
+      "ownerId",
+      "parcelId",
+      "property",
+      "remainingMs",
+    ]);
+    assert.equal(body.available, true);
+    assert.equal(body.ownerId, OWNER);
+    assert.equal(body.parcelId, PARCEL);
+    assert.equal(body.property, "Erf 42 · Portion 0");
+    assert.ok(body.remainingMs > 0 && body.remainingMs <= 900000);
+    state.saved.portion = "1";
+    assert.equal((await checkout(inquiry)).status, 409);
+    assert.equal((await checkout()).status, 409);
+    assert.equal(state.calls.length + state.inserts.length, 0);
+  },
+);
+await check(
+  "pilot rejects changed or reopened link, wrong return destination or price",
+  async () => {
+    for (const patch of [
+      { id: "plink_other" },
+      { after_completion: null },
+      {
+        after_completion: {
+          type: "redirect",
+          redirect: { url: "https://example.invalid/orders?payment=received" },
+        },
+      },
+      { active: true },
+      { active: undefined },
+    ]) {
+      preparePilot();
+      Object.assign(state.linkOverrides, patch);
+      assert.equal((await checkout()).status, 503);
+    }
+    for (const patch of [{ id: "price_other" }, { active: false }, { livemode: false }]) {
+      preparePilot();
+      Object.assign(state.priceOverrides, patch);
+      assert.equal((await checkout()).status, 503);
+    }
+    assert.equal(state.inserts.length, 0);
+  },
+);
+await check("racing submissions yield only one checkout URL and no reissue", async () => {
+  preparePilot();
+  const results = await Promise.all([checkout(), checkout()]);
+  assert.deepEqual(results.map((x) => x.status).sort(), [200, 403]);
+  assert.equal(state.reserved.size, 1);
+  const success = results.find((x) => x.status === 200).body;
+  assert.equal(success.mode, "live");
+  assert.equal(success.reviewRequestId, BRIEF);
+  assert.equal(success.url, "https://checkout.stripe.com/c/pay/cs_live_isolatedJourney#fixture");
+  assert.equal(success.sessionId, "cs_live_isolatedJourney");
+  assert.equal(state.minted.length, 1);
+  assert.equal((await checkout(inquiry)).body.available, false);
+  assert.equal((await checkout()).status, 403);
+});
+await check(
+  "no unsafe or unbound URL leaves the server and any owned open session is expired",
+  async () => {
+    for (const patch of [
+      { amount_total: 99800 },
+      { amount_subtotal: 100000 },
+      { total_details: null },
+      { currency: "usd" },
+      { adaptive_pricing: { enabled: true } },
+      { adaptive_pricing: undefined },
+      { allow_promotion_codes: true },
+      { payment_link: "plink_other" },
+      { metadata: null },
+      { expires_at: 1 },
+      { created: now + 891 },
+      { payment_status: "paid" },
+      { success_url: "https://example.invalid" },
+      { url: "https://checkout.stripe.com/c/pay/cs_live_other" },
+      { url: "https://checkout.stripe.com.example.invalid/c/pay/cs_live_isolatedJourney" },
+    ]) {
+      reset();
+      preparePilot();
+      state.sessionOverrides = patch;
+      const response = await checkout();
+      assert.equal(response.status, 503);
+      assert.equal(response.body.url, undefined);
+      assert.deepEqual(state.expired, ["cs_live_isolatedJourney"]);
+    }
+    reset();
+    preparePilot();
+    state.bindError = true;
+    assert.equal((await checkout()).status, 503);
+    assert.equal((await checkout()).status, 403);
+    assert.deepEqual(state.expired, ["cs_live_isolatedJourney"]);
+    reset();
+    preparePilot();
+    state.createError = true;
+    assert.equal((await checkout()).status, 503);
+    assert.equal((await checkout()).status, 403);
+    assert.equal(state.minted.length, 1);
+    assert.equal(state.expired.length, 0);
+  },
+);
 load("supabase/functions/easy-erf-stripe-webhook/index.ts");
 async function webhook(
   overrides = {},
@@ -379,6 +714,7 @@ async function webhook(
 ) {
   state.event = {
     id: "evt_fixture",
+    livemode: overrides.livemode === true,
     type: eventType,
     data: {
       object: {
@@ -406,6 +742,57 @@ async function webhook(
   );
   return { status: response.status, body: await response.json() };
 }
+await check(
+  "LIVE pilot refuses unbound or out-of-window payments before any order write",
+  async () => {
+    settings.EASY_ERF_R999_CHECKOUT_MODE = "live";
+    const event = hosted();
+    assert.equal((await webhook(event)).status, 409);
+    settings.EASY_ERF_R999_PILOT = pilotConfig();
+    state.hint = "Erf 42 · Portion 0 · " + PARCEL;
+    for (const patch of [
+      { created: now - 11 },
+      { created: now + 890 },
+      { client_reference_id: null },
+      { livemode: false },
+      { created: undefined },
+      { amount_total: 99901 },
+      { amount_subtotal: 100000 },
+      { metadata: { offer: "easy_erf_r999_v1", price: "price_other" } },
+      { currency: "usd" },
+      { payment_link: "plink_fixture" },
+      { payment_intent: null },
+      { presentment_details: {} },
+      { status: "open" },
+    ]) {
+      assert.equal((await webhook({ ...event, ...patch })).status, 409);
+    }
+    assert.equal((await webhook({ livemode: true, created: now })).status, 409);
+    assert.equal((await webhook(event, undefined, "")).status, 400);
+    assert.equal((await webhook({ ...event, payment_status: "unpaid" })).body.recorded, false);
+    assert.equal(state.rpcs.length, 0);
+  },
+);
+await check(
+  "delayed signed event uses the original session time and saved account after disarm",
+  async () => {
+    settings.EASY_ERF_R999_CHECKOUT_MODE = "live";
+    settings.EASY_ERF_R999_LIVE_ENABLED = "false";
+    settings.EASY_ERF_R999_PILOT = pilotConfig({
+      opensAtMs: (now - 1000) * 1000,
+      closesAtMs: (now - 100) * 1000,
+    });
+    state.hint = "Erf 42 · Portion 0 · " + PARCEL;
+    const result = await webhook(
+      { ...hosted(), created: now - 500 },
+      "checkout.session.async_payment_succeeded",
+    );
+    assert.equal(result.body.recorded, true);
+    assert.equal(state.rpcs[0].name, "record_easy_erf_hosted_payment");
+    assert.equal(state.rpcs[0].args.p_user_id, OWNER);
+    assert.equal(state.rpcs[0].args.p_parcel_id, PARCEL);
+  },
+);
 for (const type of ["checkout.session.completed", "checkout.session.async_payment_succeeded"])
   await check(
     `${type} records exact authenticated brief owner/parcel before attachment`,
@@ -442,19 +829,22 @@ await check("wrong total/currency fails closed before order recording", async ()
     assert.equal((await webhook(override)).status, 400);
   assert.equal(state.rpcs.length, 0);
 });
-await check("temporary brief read failure never falls through to another payment match", async () => {
-  state.lookupError=true;
-  const result=await webhook();
-  assert.equal(result.status,503);
-  assert.equal(result.body.recorded,false);
-  assert.equal(state.rpcs.length,0);
-});
+await check(
+  "temporary brief read failure never falls through to another payment match",
+  async () => {
+    state.lookupError = true;
+    const result = await webhook();
+    assert.equal(result.status, 503);
+    assert.equal(result.body.recorded, false);
+    assert.equal(state.rpcs.length, 0);
+  },
+);
 await check("mismatched investigation response never records or attaches an order", async () => {
   state.mismatch = true;
   const result = await webhook();
-  assert.equal(result.status,409);
-  assert.equal(result.body.recorded,false);
-  assert.equal(state.rpcs.length,0);
+  assert.equal(result.status, 409);
+  assert.equal(result.body.recorded, false);
+  assert.equal(state.rpcs.length, 0);
 });
 await check("attachment failure reports recorded payment honestly for retry", async () => {
   state.attachError = true;
@@ -471,7 +861,14 @@ await check("payment persistence failure cannot claim recorded order", async () 
 });
 if (process.env.EASY_ERF_PGLITE_MODULE) {
   const { runJourney } = await import("./verify-r999-journey.mjs");
-  await runJourney({ load, reset, admin, checkout, webhook, brief });
+  const pilot = process.env.EASY_ERF_SYNTHETIC_LPI
+    ? (ownerId, parcelId, requestId) => {
+        preparePilot();
+        settings.EASY_ERF_R999_PILOT = pilotConfig({ ownerId, parcelId, requestId });
+        return hosted();
+      }
+    : null;
+  await runJourney({ load, reset, admin, checkout, webhook, brief, pilot });
 }
 const output = resolve(process.env.EASY_ERF_BROWSER_ARTIFACTS || "artifacts/r999-offline");
 mkdirSync(output, { recursive: true });

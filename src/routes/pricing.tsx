@@ -1,5 +1,5 @@
 import { stage, ordersOpen } from "@/lib/buyerJourney";
-import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -61,6 +61,22 @@ const SIGN_IN_REQUIRED_MESSAGE =
   "Sign in before checkout so your done-for-you investigation and completed report stay attached to your Easy Erf account.";
 
 function PricingPage() {
+  // A different selection must discard the previous consent and any pending invitation.
+  const search = useRouterState({ select: (state) => state.location.searchStr });
+  const params = new URLSearchParams(search);
+  const selectionKey =
+    params.get("source") === "pilot"
+      ? "pilot:" + search
+      : "standard:" +
+        JSON.stringify([
+          params.get("parcelId"),
+          params.get("propertyReference"),
+          params.get("handoffDraft"),
+        ]);
+  return <PricingSelection key={selectionKey} />;
+}
+
+function PricingSelection() {
   const router = useRouter();
   useEffect(() => {
     stage("scope_view");
@@ -85,11 +101,21 @@ function PricingPage() {
   const [plotNeedsSaving, setPlotNeedsSaving] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
+  const [invitation, setInvitation] = useState<{
+    owner: string;
+    parcel: string;
+    property: string;
+    deadline: number;
+  } | null>(null);
+  const [checkingInvite, setCheckingInvite] = useState(false);
+
   const invalidateCheckout = useCallback(() => {
     const lifetime = checkoutLifetime.current;
     lifetime.generation += 1;
     lifetime.pending = false;
     if (lifetime.active) {
+      setInvitation(null);
+      setCheckingInvite(false);
       setCheckoutLoading(false);
       setPlotNeedsSaving(false);
       setCheckoutError(null);
@@ -214,7 +240,75 @@ function PricingPage() {
     if (focus !== "intended_use") setIntendedUse(null);
   }, [focus]);
 
-  const propertyReference = propertyReferenceHint.trim() || parcelId || "";
+  // The source identifies which screen to ask for. It never grants eligibility.
+  const privateVisit = sourceSurface === "pilot";
+  useEffect(() => {
+    if (!privateVisit || !authReady || !signedInUserId || !isConfirmedParcelId(parcelId)) return;
+    const generation = checkoutLifetime.current.generation;
+    let active = true;
+    let timer: number | undefined;
+    const current = () =>
+      active &&
+      checkoutLifetime.current.active &&
+      checkoutLifetime.current.generation === generation &&
+      authOwner.current === signedInUserId;
+    const started = performance.now();
+    setCheckingInvite(true);
+    async function checkInvitation() {
+      try {
+        const { data, error } = await supabase.functions.invoke("easy-erf-r999-checkout", {
+          body: { action: "pilot_availability", parcelId },
+        });
+        if (error?.context instanceof Response && error.context.status === 409) {
+          const failure = await error.context.json().catch(() => null);
+          if (current() && failure?.code === "PLOT_NOT_CONFIRMED") setPlotNeedsSaving(true);
+          return;
+        }
+        if (
+          error ||
+          !current() ||
+          data?.ok !== true ||
+          data.available !== true ||
+          data.ownerId !== signedInUserId ||
+          data.parcelId !== parcelId ||
+          typeof data.property !== "string" ||
+          !data.property.trim() ||
+          !Number.isSafeInteger(data.remainingMs) ||
+          data.remainingMs > 900_000
+        )
+          return;
+        const deadline = started + data.remainingMs;
+        if (deadline <= performance.now()) return;
+        setInvitation({
+          owner: data.ownerId,
+          parcel: data.parcelId,
+          property: data.property,
+          deadline,
+        });
+        timer = window.setTimeout(() => {
+          if (active) invalidateCheckout();
+        }, deadline - performance.now());
+      } catch {
+        // Leave the closed page visible if the server cannot confirm eligibility.
+      } finally {
+        if (current()) setCheckingInvite(false);
+      }
+    }
+    void checkInvitation();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [privateVisit, authReady, signedInUserId, parcelId, invalidateCheckout]);
+
+  const invited =
+    privateVisit &&
+    invitation !== null &&
+    invitation.owner === signedInUserId &&
+    invitation.parcel === parcelId;
+  const propertyReference = invited
+    ? invitation.property
+    : propertyReferenceHint.trim() || parcelId || "";
   // This filters incomplete references. The server must verify the order and the property.
   const hasConfirmedParcel = isConfirmedParcelId(parcelId);
   const selectedFocus = useMemo(
@@ -222,8 +316,12 @@ function PricingPage() {
     [focus],
   );
 
+  const publicClosed = !selectionReady || !hasConfirmedParcel || !ordersOpen();
+  const showCheckout = privateVisit
+    ? invited && selectionReady && hasConfirmedParcel
+    : !publicClosed;
   const canCheckout = Boolean(
-    ordersOpen() &&
+    showCheckout &&
     hasConfirmedParcel &&
     focus &&
     (focus !== "intended_use" || intendedUse) &&
@@ -250,7 +348,8 @@ function PricingPage() {
     const isCurrent = () =>
       checkoutLifetime.current.active &&
       checkoutLifetime.current.generation === generation &&
-      authOwner.current === initiatingOwner;
+      authOwner.current === initiatingOwner &&
+      (!privateVisit || (invited && performance.now() < invitation.deadline));
     stage("checkout_start");
     setCheckoutLoading(true);
     setPlotNeedsSaving(false);
@@ -289,6 +388,7 @@ function PricingPage() {
         error ||
         !data?.ok ||
         (checkoutMode !== "test" && checkoutMode !== "live") ||
+        (privateVisit && checkoutMode !== "live") ||
         typeof data?.url !== "string"
       ) {
         // FunctionsHttpError keeps the server's useful explanation in its response.
@@ -306,10 +406,20 @@ function PricingPage() {
       }
 
       const url = new URL(data.url);
-      if (url.protocol !== "https:" || url.hostname !== "buy.stripe.com" || url.port || url.username || url.password) {
+      const wrongHost = privateVisit
+        ? url.hostname !== "checkout.stripe.com" || typeof data.sessionId !== "string"
+        : url.hostname !== "buy.stripe.com" || checkoutMode !== "test";
+      if (url.protocol !== "https:" || wrongHost || url.port || url.username || url.password) {
         throw new Error("Secure checkout returned an invalid destination.");
       }
-      rememberCheckout(initiatingOwner, parcelId, checkoutMode, data.reviewRequestId, url);
+      rememberCheckout(
+        initiatingOwner,
+        parcelId,
+        checkoutMode,
+        data.reviewRequestId,
+        url,
+        data.sessionId,
+      );
       window.location.assign(url.toString());
     } catch (error) {
       if (isCurrent()) {
@@ -326,7 +436,7 @@ function PricingPage() {
     }
   }
 
-  if (!selectionReady || !hasConfirmedParcel || !ordersOpen()) {
+  if (!showCheckout) {
     return (
       <div className="flex min-h-screen flex-col bg-[#F7FBFF]">
         <TopNav signInHref={signInHref} onSignIn={prepareSignIn} />
@@ -338,10 +448,37 @@ function PricingPage() {
             <h1 className="mt-4 max-w-4xl text-balance text-3xl font-semibold tracking-tight sm:text-5xl">
               {DONE_FOR_YOU_INVESTIGATION_TAGLINE}
             </h1>
-            {!ordersOpen() && (
-              <p className="mt-4 text-sm font-semibold text-amber-200">
-                Paid orders are closed. Free property research is available.
-              </p>
+            {privateVisit ? (
+              <div role="status" className="mt-4 text-sm font-semibold text-amber-200">
+                {!authReady || checkingInvite ? (
+                  "Checking your invitation…"
+                ) : !signedInUserId ? (
+                  <a href={signInHref} className="inline-flex min-h-11 items-center underline">
+                    Sign in to check your invitation
+                  </a>
+                ) : plotNeedsSaving && parcelId ? (
+                  <>
+                    <p>
+                      Confirm this plot before ordering. Select the matching outline, check the erf
+                      and portion, then choose Save plot. Reopen this invitation afterwards.
+                    </p>
+                    <a
+                      className="mt-2 inline-flex min-h-11 items-center underline"
+                      href={`/?officialParcel=${encodeURIComponent(parcelId)}&fromSaved=1`}
+                    >
+                      Check this plot on the map
+                    </a>
+                  </>
+                ) : (
+                  "Checkout is unavailable for this account and plot. Check your invitation with Easy Erf."
+                )}
+              </div>
+            ) : (
+              !ordersOpen() && (
+                <p className="mt-4 text-sm font-semibold text-amber-200">
+                  Paid orders are closed. Free property research is available.
+                </p>
+              )
             )}
             <p className="mt-4 max-w-3xl text-sm leading-7 text-white/68 sm:text-base">
               Erf numbers repeat across South Africa. Confirm the plot before ordering. For R999
@@ -395,6 +532,12 @@ function PricingPage() {
             {DONE_FOR_YOU_INVESTIGATION_TAGLINE}
           </h1>
           <p className="mt-4 max-w-3xl text-sm leading-7 text-white/68 sm:text-base">
+            {invited && (
+              <strong className="mb-2 block text-amber-200">
+                Private invitation · one purchase. Start within your invitation window. The Stripe
+                page expires after 31 minutes. Keep it private.
+              </strong>
+            )}
             Check the identifier below against the seller’s records before paying. A human reviewer
             will check the available evidence and flag any gaps.
           </p>
@@ -644,10 +787,16 @@ function PricingPage() {
                 </p>
               ) : null}
               {checkoutError ? (
-                <div role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-medium leading-6 text-red-900">
+                <div
+                  role="alert"
+                  className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-medium leading-6 text-red-900"
+                >
                   {checkoutError}
                   {plotNeedsSaving && parcelId && (
-                    <a className="mt-2 flex min-h-11 items-center font-semibold underline" href={`/?officialParcel=${encodeURIComponent(parcelId)}&fromSaved=1`}>
+                    <a
+                      className="mt-2 flex min-h-11 items-center font-semibold underline"
+                      href={`/?officialParcel=${encodeURIComponent(parcelId)}&fromSaved=1`}
+                    >
                       Return to the selected plot
                     </a>
                   )}

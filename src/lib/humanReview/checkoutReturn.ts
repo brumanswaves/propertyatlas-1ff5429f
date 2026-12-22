@@ -18,15 +18,31 @@ export function rememberCheckout(
   mode: "test" | "live",
   request: unknown,
   url: URL,
+  sessionId?: unknown,
 ) {
   const refs = url.searchParams.getAll("client_reference_id");
+  const hosted =
+    mode === "live" &&
+    typeof sessionId === "string" &&
+    /^cs_live_[A-Za-z0-9]+$/.test(sessionId) &&
+    url.origin === "https://checkout.stripe.com" &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    url.pathname === "/c/pay/" + sessionId;
+  const linked =
+    sessionId === undefined &&
+    url.origin === "https://buy.stripe.com" &&
+    !url.username &&
+    !url.password &&
+    refs.length === 1 &&
+    refs[0] === request;
   if (
     !owner ||
     !isConfirmedParcelId(parcel) ||
     typeof request !== "string" ||
     !uuid.test(request) ||
-    refs.length !== 1 ||
-    refs[0] !== request
+    (!hosted && !linked)
   ) {
     throw new Error(
       "We could not match this checkout to your investigation. No payment was started.",
