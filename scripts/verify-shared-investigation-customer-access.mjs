@@ -365,7 +365,15 @@ export async function verifyCustomerAccess({ open, appUrl, gatewayUrl, anon, cre
     unknowns: ["Unavailable evidence is unverified and does not establish development permission."],
     nextSteps: ["Obtain and review the missing evidence before relying on the report."],
   };
-  const rejectedB = await reviewRequest("admin", { action: "human_approve", orderId: orderB, content: contentB });
+  const previewB = async () => {
+    const scope = await rpc("admin", "read_order_investigation", { p_order_id: orderB });
+    assert.equal(scope.canApprove, true); assert.equal(scope.orderId, orderB);
+    assert.equal(scope.customerId, ids.b); assert.equal(scope.parcelId, snapshotB.parcelId);
+    return { action: "human_approve", orderId: scope.orderId, customerId: scope.customerId,
+      parcelId: scope.parcelId, expectedRevision: scope.revision, content: contentB };
+  };
+  const incompleteB = await previewB();
+  const rejectedB = await reviewRequest("admin", incompleteB);
   assert.equal(rejectedB.status, 409); assert(rejectedB.body.blockers.length > 0);
   const currentB = await rpc("b", "read_customer_investigation", { p_parcel_id: snapshotB.parcelId });
   const checkedAt = new Date().toISOString();
@@ -387,7 +395,11 @@ export async function verifyCustomerAccess({ open, appUrl, gatewayUrl, anon, cre
       investigationWork: { ...Object.fromEntries(["cadastral_evidence", "ownership_title", "zoning_planning", "market_evidence", "strategy_calculations", "site_potential"].map(key => [key, attemptB("unavailable")])),
         property_checks: attemptB("reviewed") },
     } });
-  const approvalB = await reviewRequest("admin", { action: "human_approve", orderId: orderB, content: contentB });
+  const checkedB = await previewB();
+  assert(checkedB.expectedRevision > incompleteB.expectedRevision);
+  const staleB = await reviewRequest("admin", incompleteB);
+  assert.equal(staleB.status, 409); assert.match(staleB.body.error, /evidence changed/i);
+  const approvalB = await reviewRequest("admin", checkedB);
   assert.equal(approvalB.status, 200, JSON.stringify(approvalB.body));
   assert.equal(approvalB.body.approved, true); assert.equal(approvalB.body.delivered, false);
   const privateDraft = await clients.b.from("report_orders").select("id,review_content").eq("id",orderB);
