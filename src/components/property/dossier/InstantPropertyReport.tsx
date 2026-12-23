@@ -20,11 +20,34 @@ const labels = {
   ward: "Municipal ward",
 } as const;
 
+const municipalPortals = [
+  {
+    names: /johannesburg|joburg/i,
+    name: "Johannesburg online maps",
+    url: "https://eservices.joburg.org.za/onlinemaps",
+  },
+  {
+    names: /ethekwini|durban/i,
+    name: "eThekwini open data catalogue",
+    url: "https://gis-ethekwini.opendata.arcgis.com/",
+  },
+  {
+    names: /george/i,
+    name: "George municipal GIS public viewer",
+    url: "https://www.george.gov.za/notices/public-notice-unlock-the-power-of-spatial-information-with-george-municipalitys-gis-public-viewer/",
+  },
+  {
+    names: /nelson mandela bay/i,
+    name: "Nelson Mandela Bay zoning lookup instructions",
+    url: "https://www.nelsonmandelabay.gov.za/DataRepository/Documents/nmbm-land-use-scheme-and-zoning-lookup-v6-19-january-2023_fKO5b.pdf",
+  },
+];
+
 function LookupRow({ label, result }: { label: string; result: MunicipalLookup }) {
   return (
     <div className="min-w-0 border-b border-slate-200 p-3">
       <dt className="text-sm font-medium text-slate-600">{label}</dt>
-      <dd className="mt-1 break-words font-semibold text-[#102638]">
+      <dd className="mt-1 whitespace-pre-line break-words font-semibold text-[#102638]">
         {result.status === "found"
           ? result.values[0]
           : result.status === "conflicting"
@@ -77,6 +100,9 @@ export function InstantPropertyReport({
   const lifetime = useRef<AbortController | null>(null);
   const details = loaded?.code === code && loaded?.revision === revision ? loaded.context : null;
   const loading = Boolean(code && !details);
+  const municipalPortal =
+    !identityUncertain &&
+    municipalPortals.find((portal) => portal.names.test(parcel.municipality ?? ""));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -188,13 +214,20 @@ export function InstantPropertyReport({
           <>
             <dl className="mt-2 grid rounded-xl border border-slate-200 sm:grid-cols-2">
               {Object.entries(labels).map(([key, label]) => (
-                <LookupRow
-                  key={key}
-                  label={label}
-                  result={details[key as keyof MunicipalPropertyContext]}
-                />
+                <LookupRow key={key} label={label} result={details[key as keyof typeof labels]} />
               ))}
             </dl>
+            <h3 className="mt-5 font-semibold">Neighbourhood valuation context</h3>
+            <dl className="mt-2 rounded-xl border border-slate-200">
+              <LookupRow
+                label="Residential freehold properties in the official suburb"
+                result={details.suburbValuation}
+              />
+            </dl>
+            <p className="mt-2 text-xs leading-5 text-slate-600">
+              These city valuation-roll medians describe the suburb as a whole. They do not
+              establish this property's valuation, asking price, comparable sales or market value.
+            </p>
             <p className="mt-2 text-xs text-slate-600">
               Map records cannot establish title ownership, a zoning certificate or an approved
               right. Split zoning and additional restrictions require confirmation.{" "}
@@ -217,11 +250,26 @@ export function InstantPropertyReport({
             </button>
           </>
         ) : (
-          <p className="mt-2 rounded-xl bg-slate-50 p-3 text-sm">
+          <div className="mt-2 rounded-xl bg-slate-50 p-3 text-sm">
             Automatic municipal address and zoning enrichment currently supports matching Cape Town
             cadastral parcels. For other locations, use the available parcel facts and the guided
             checks.
-          </p>
+            {municipalPortal && (
+              <p className="mt-2">
+                <a
+                  href={municipalPortal.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold text-teal-800 underline"
+                >
+                  {municipalPortal.name} <ExternalLink size={14} />
+                </a>
+                <span className="block text-xs text-slate-600">
+                  Check this municipality's records directly using the parcel details above.
+                </span>
+              </p>
+            )}
+          </div>
         )}
         <h3 className="mt-5 font-semibold">Existing investigation evidence</h3>
         <dl className="mt-2 grid rounded-xl border border-slate-200 sm:grid-cols-2">
@@ -231,7 +279,9 @@ export function InstantPropertyReport({
             )
             .map((item) => (
               <div className="border-b border-slate-200 p-3" key={item.id}>
-                <dt className="text-xs text-slate-600">{item.label}</dt>
+                <dt className="text-xs text-slate-600">
+                  {item.id === "zoning" ? "Zoning confirmation / planning rights" : item.label}
+                </dt>
                 <dd className="font-medium">{item.status}</dd>
                 <p className="text-xs text-slate-600">{item.detail}</p>
               </div>

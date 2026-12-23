@@ -17,6 +17,11 @@ const datasets = {
     item: "https://www.arcgis.com/home/item.html?id=f9fa900cf08d4036a5a8f033a14ff8a0",
     fields: "SG26_CODE,INT_ZONE_CODE,INT_ZONE_DESC",
   },
+  valuation: {
+    url: service + "/Valuations_Suburbs_for_2022_and_2025/FeatureServer/0/query",
+    item: "https://www.arcgis.com/home/item.html?id=a4c2a0c4bff74874b1c0e6105c50b516",
+    fields: "OFFICIAL_SUBURB,NUM_RES_PROP,MED_LAND_EXTENT_m2,GV2022_VAL,GV2025_VAL",
+  },
 } as const;
 type Dataset = keyof typeof datasets;
 type Row = Record<string, unknown>;
@@ -31,6 +36,7 @@ export type MunicipalPropertyContext = {
   zoning: MunicipalLookup;
   legalStatus: MunicipalLookup;
   ward: MunicipalLookup;
+  suburbValuation: MunicipalLookup;
 };
 
 export function capeTownSg26(parcel: NormalizedOfficialParcel): string | null {
@@ -73,10 +79,14 @@ export async function retrieveCapeTownContext(
   fetcher = fetch,
 ): Promise<MunicipalPropertyContext> {
   if (!/^C\d{25}$/.test(code)) throw new Error("Invalid cadastral identifier");
-  async function rows(dataset: Dataset): Promise<Row[] | null> {
+  async function rows(
+    dataset: Dataset,
+    field = "SG26_CODE",
+    identifier = code,
+  ): Promise<Row[] | null> {
     const config = datasets[dataset];
     const params = new URLSearchParams({
-      where: "SG26_CODE='" + code + "'",
+      where: field + "='" + identifier.replace(/'/g, "''") + "'",
       outFields: config.fields,
       returnGeometry: "false",
       resultRecordCount: "20",
@@ -102,7 +112,7 @@ export async function retrieveCapeTownContext(
       )
         return null;
       const results = body.features.map((f: { attributes?: Row }) => f?.attributes);
-      if (results.some((row: Row | undefined) => !row || row.SG26_CODE !== code)) return null;
+      if (results.some((row: Row | undefined) => !row || row[field] !== identifier)) return null;
       return results;
     } catch {
       return null;
@@ -134,6 +144,46 @@ export async function retrieveCapeTownContext(
       retrievedAt,
     };
   }
+  const suburb = result("address", addresses, (row) => value(row.OFC_SBRB_NAME));
+  let suburbValuation: MunicipalLookup = {
+    ...suburb,
+    values: [],
+    source: datasets.valuation.item,
+  };
+  if (suburb.status === "found" && !signal.aborted) {
+    const records = await rows("valuation", "OFFICIAL_SUBURB", suburb.values[0]);
+    const currency = new Intl.NumberFormat("en-ZA", {
+      style: "currency",
+      currency: "ZAR",
+      maximumFractionDigits: 0,
+    });
+    suburbValuation = result("valuation", records, (row) => {
+      const {
+        NUM_RES_PROP: count,
+        MED_LAND_EXTENT_m2: area,
+        GV2022_VAL: y2022,
+        GV2025_VAL: y2025,
+      } = row;
+      if (
+        ![count, area, y2022, y2025].every(
+          (n) => typeof n === "number" && Number.isFinite(n) && n > 0,
+        )
+      )
+        return "";
+      if (!Number.isSafeInteger(count)) return "";
+      return [
+        suburb.values[0] +
+          " · " +
+          Number(count).toLocaleString("en-ZA") +
+          " residential properties",
+        "Median 2025 municipal valuation: " + currency.format(Number(y2025)),
+        "Median 2022 municipal valuation: " + currency.format(Number(y2022)),
+        "Median land area: " + Number(area).toLocaleString("en-ZA") + " m²",
+      ].join("\n");
+    });
+    if (records && records.length > 1) suburbValuation.status = "conflicting";
+    suburbValuation.retrievedAt = new Date().toISOString();
+  }
   return {
     address: result("address", addresses, (row) =>
       value(row.STR_NAME) && /^[1-9]\d*$/.test(value(row.ADR_NO))
@@ -152,5 +202,6 @@ export async function retrieveCapeTownContext(
     ),
     legalStatus: result("address", addresses, (row) => value(row.LU_LGL_STS_DSCR)),
     ward: result("address", addresses, (row) => value(row.WARD_NAME)),
+    suburbValuation,
   };
 }

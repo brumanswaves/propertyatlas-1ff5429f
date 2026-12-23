@@ -27,13 +27,23 @@ const address = {
 };
 const zone = { SG26_CODE: code, INT_ZONE_CODE: "GR1", INT_ZONE_DESC: "Group Housing" };
 
-function stub(a: unknown, z: unknown) {
+const valuation = {
+  OFFICIAL_SUBURB: "OCEAN VIEW",
+  NUM_RES_PROP: 2309,
+  MED_LAND_EXTENT_m2: 204,
+  GV2022_VAL: 610000,
+  GV2025_VAL: 700000,
+};
+function stub(a: unknown, z: unknown, v: unknown = rows(valuation)) {
   return vi.fn(async (input: string | URL | Request) => {
     const url = new URL(String(input));
-    expect(url.searchParams.get("where")).toBe("SG26_CODE='" + code + "'");
+    const isValuation = url.pathname.includes("/Valuations_Suburbs");
+    expect(url.searchParams.get("where")).toBe(
+      isValuation ? "OFFICIAL_SUBURB='OCEAN VIEW'" : "SG26_CODE='" + code + "'",
+    );
     expect(url.searchParams.get("returnGeometry")).toBe("false");
     expect(url.searchParams.get("resultRecordCount")).toBe("20");
-    return Response.json(url.pathname.includes("/Property/") ? a : z);
+    return Response.json(isValuation ? v : url.pathname.includes("/Property/") ? a : z);
   });
 }
 const rows = (...attributes: unknown[]) => ({
@@ -51,14 +61,37 @@ describe("Cape Town public property context", () => {
     ).toBeNull();
     expect(capeTownSg26({ ...parcel, source: "manual" })).toBeNull();
   });
-  it("retrieves address, zoning, ward and status using two bounded anonymous queries", async () => {
+  it("retrieves exact parcel records and suburb aggregates using three bounded anonymous queries", async () => {
     const fetcher = stub(rows(address), rows(zone));
     const result = await retrieveCapeTownContext(code, new AbortController().signal, fetcher);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(3);
     expect(result.address.values).toEqual(["25 ALCOR Avenue OCEAN VIEW"]);
     expect(result.zoning.values).toEqual(["GR1 · Group Housing"]);
     expect(result.ward.values).toEqual(["61"]);
     expect(result.legalStatus.status).toBe("found");
+    expect(result.suburbValuation.status).toBe("found");
+    expect(result.suburbValuation.values[0]).toContain("Median 2025 municipal valuation");
+  });
+  it("skips ambiguous suburb matches and rejects foreign or duplicate valuation records", async () => {
+    const fetcher = stub(rows(address, { ...address, OFC_SBRB_NAME: "OTHER" }), rows(zone));
+    const result = await retrieveCapeTownContext(code, new AbortController().signal, fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(result.suburbValuation.status).toBe("conflicting");
+    for (const [records, status] of [
+      [rows({ ...valuation, OFFICIAL_SUBURB: "OTHER" }), "unavailable"],
+      [rows(valuation, valuation), "conflicting"],
+      [rows({ ...valuation, GV2025_VAL: null }), "missing"],
+    ] as const) {
+      expect(
+        (
+          await retrieveCapeTownContext(
+            code,
+            new AbortController().signal,
+            stub(rows(address), rows(zone), records),
+          )
+        ).suburbValuation.status,
+      ).toBe(status);
+    }
   });
   it("keeps split zoning, wrong-identity records, outages, and missing data separate", async () => {
     const result = await retrieveCapeTownContext(
