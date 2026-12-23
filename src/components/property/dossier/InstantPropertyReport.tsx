@@ -41,19 +41,39 @@ const municipalPortals = [
     name: "Nelson Mandela Bay zoning lookup instructions",
     url: "https://www.nelsonmandelabay.gov.za/DataRepository/Documents/nmbm-land-use-scheme-and-zoning-lookup-v6-19-january-2023_fKO5b.pdf",
   },
+  {
+    names: /tshwane|pretoria/i,
+    name: "Tshwane Open Data Platform",
+    url: "https://opendata.tshwane.gov.za/",
+  },
+  {
+    names: /stellenbosch/i,
+    name: "Stellenbosch municipal GIS",
+    url: "https://stellenbosch.gov.za/geographic-information-systems-gis/",
+  },
 ];
 
-function LookupRow({ label, result }: { label: string; result: MunicipalLookup }) {
+function LookupRow({
+  label,
+  result,
+  pointCheck = false,
+}: {
+  label: string;
+  result: MunicipalLookup;
+  pointCheck?: boolean;
+}) {
   return (
     <div className="min-w-0 border-b border-slate-200 p-3">
       <dt className="text-sm font-medium text-slate-600">{label}</dt>
       <dd className="mt-1 whitespace-pre-line break-words font-semibold text-[#102638]">
         {result.status === "found"
-          ? result.values[0]
+          ? result.values.join("\n")
           : result.status === "conflicting"
             ? "Multiple or incomplete records — verify"
             : result.status === "missing"
-              ? "No matching value returned"
+              ? pointCheck
+                ? "No mapped intersection at the selected point"
+                : "No matching value returned"
               : "Source temporarily unavailable"}
       </dd>
       {result.status === "conflicting" && (
@@ -88,9 +108,12 @@ export function InstantPropertyReport({
   onInvestigate: () => void;
 }) {
   const code = !identityUncertain ? capeTownSg26(parcel) : null;
+  const lng = parcel.coordinates?.lng;
+  const lat = parcel.coordinates?.lat;
+  const lookupKey = code ? [code, lng, lat].join(":") : null;
   const [revision, setRevision] = useState(0);
   const [loaded, setLoaded] = useState<{
-    code: string;
+    key: string;
     revision: number;
     context: MunicipalPropertyContext;
   } | null>(null);
@@ -98,7 +121,8 @@ export function InstantPropertyReport({
   const [printError, setPrintError] = useState<string | null>(null);
   const report = useRef<HTMLDivElement>(null);
   const lifetime = useRef<AbortController | null>(null);
-  const details = loaded?.code === code && loaded?.revision === revision ? loaded.context : null;
+  const details =
+    loaded?.key === lookupKey && loaded?.revision === revision ? loaded.context : null;
   const loading = Boolean(code && !details);
   const municipalPortal =
     !identityUncertain &&
@@ -110,16 +134,17 @@ export function InstantPropertyReport({
     setPrinting(false);
     setPrintError(null);
     return () => controller.abort();
-  }, [parcel.id, code]);
+  }, [parcel.id, lookupKey]);
 
   useEffect(() => {
-    if (!code) return;
+    if (!code || !lookupKey) return;
     const controller = new AbortController();
-    void retrieveCapeTownContext(code, controller.signal).then((context) => {
-      if (!controller.signal.aborted) setLoaded({ code, revision, context });
+    const point = lng !== undefined && lat !== undefined ? { lng, lat } : undefined;
+    void retrieveCapeTownContext(code, controller.signal, fetch, point).then((context) => {
+      if (!controller.signal.aborted) setLoaded({ key: lookupKey, revision, context });
     });
     return () => controller.abort();
-  }, [code, revision]);
+  }, [code, lookupKey, lng, lat, revision]);
 
   const sg = buildSgDocumentUrl({
     parcelId: parcel.id,
@@ -217,6 +242,28 @@ export function InstantPropertyReport({
                 <LookupRow key={key} label={label} result={details[key as keyof typeof labels]} />
               ))}
             </dl>
+            {details.planningContext && (
+              <>
+                <h3 className="mt-5 font-semibold">Mapped heritage and environmental context</h3>
+                <dl className="mt-2 grid rounded-xl border border-slate-200 sm:grid-cols-2">
+                  <LookupRow
+                    label="Formal heritage protection"
+                    result={details.planningContext.heritage}
+                    pointCheck
+                  />
+                  <LookupRow
+                    label="Environmental focus areas (2023 district framework)"
+                    result={details.planningContext.environmental}
+                    pointCheck
+                  />
+                </dl>
+                <p className="mt-2 text-xs leading-5 text-slate-600">
+                  These layers check the approximate selected map point only. A match warrants
+                  further investigation. An empty result cannot rule out restrictions elsewhere on
+                  the parcel, other heritage protections, flooding or environmental requirements.
+                </p>
+              </>
+            )}
             <h3 className="mt-5 font-semibold">Neighbourhood valuation context</h3>
             <dl className="mt-2 rounded-xl border border-slate-200">
               <LookupRow

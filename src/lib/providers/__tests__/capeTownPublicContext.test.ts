@@ -93,6 +93,37 @@ describe("Cape Town public property context", () => {
       ).toBe(status);
     }
   });
+  it("checks two mapped layers only after an exact cadastral match", async () => {
+    const point = { lng: 18.35657, lat: -34.148781 };
+    const base = stub(rows(address), rows(zone));
+    const fetcher = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.hostname !== "citymaps.capetown.gov.za") return base(input);
+      expect(url.searchParams.get("geometry")).toBe("18.35657,-34.148781");
+      expect(url.searchParams.get("inSR")).toBe("4326");
+      expect(url.searchParams.get("returnGeometry")).toBe("false");
+      return Response.json(
+        url.pathname.includes("ODP_SPLIT_3")
+          ? rows({ LU_NHRA_STS: "PHS", SITE_NAME: "Synthetic heritage site" })
+          : rows(),
+      );
+    });
+    const result = await retrieveCapeTownContext(
+      code,
+      new AbortController().signal,
+      fetcher,
+      point,
+    );
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    expect(result.planningContext?.heritage.values).toEqual(["PHS · Synthetic heritage site"]);
+    expect(result.planningContext?.environmental.status).toBe("missing");
+    const noMatch = stub(rows(), rows());
+    expect(
+      (await retrieveCapeTownContext(code, new AbortController().signal, noMatch, point))
+        .planningContext,
+    ).toBeUndefined();
+    expect(noMatch).toHaveBeenCalledTimes(2);
+  });
   it("keeps split zoning, wrong-identity records, outages, and missing data separate", async () => {
     const result = await retrieveCapeTownContext(
       code,

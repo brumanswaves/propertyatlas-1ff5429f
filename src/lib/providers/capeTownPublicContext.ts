@@ -37,7 +37,21 @@ export type MunicipalPropertyContext = {
   legalStatus: MunicipalLookup;
   ward: MunicipalLookup;
   suburbValuation: MunicipalLookup;
+  planningContext?: { heritage: MunicipalLookup; environmental: MunicipalLookup };
 };
+
+const planningLayers = {
+  heritage: {
+    layer: "ODP_SPLIT_3/FeatureServer/0",
+    item: "762b9d72e2db4c5a826f9483b6eca9e1",
+    fields: "LU_NHRA_STS,SITE_NAME",
+  },
+  environmental: {
+    layer: "ODP_SPLIT_11/FeatureServer/18",
+    item: "eccc5785df894de3868dfba82fbf7013",
+    fields: "NAME,DSCR",
+  },
+} as const;
 
 export function capeTownSg26(parcel: NormalizedOfficialParcel): string | null {
   if (parcel.source !== "csg" || parcel.rawProperties?.propertyatlas_test_geometry) return null;
@@ -77,6 +91,7 @@ export async function retrieveCapeTownContext(
   code: string,
   signal: AbortSignal,
   fetcher = fetch,
+  point?: NormalizedOfficialParcel["coordinates"],
 ): Promise<MunicipalPropertyContext> {
   if (!/^C\d{25}$/.test(code)) throw new Error("Invalid cadastral identifier");
   async function rows(
@@ -122,6 +137,83 @@ export async function retrieveCapeTownContext(
     }
   }
   const [addresses, zones] = await Promise.all([rows("address"), rows("zoning")]);
+  async function planningLayer(key: keyof typeof planningLayers): Promise<MunicipalLookup> {
+    const config = planningLayers[key];
+    const result: MunicipalLookup = {
+      status: "unavailable",
+      values: [],
+      source: "https://www.arcgis.com/home/item.html?id=" + config.item,
+      retrievedAt: new Date().toISOString(),
+    };
+    if (!point || signal.aborted) return result;
+    const params = new URLSearchParams({
+      f: "json",
+      where: "1=1",
+      geometry: point.lng + "," + point.lat,
+      geometryType: "esriGeometryPoint",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
+      outFields: config.fields,
+      returnGeometry: "false",
+      resultRecordCount: "20",
+    });
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    const timeout = setTimeout(cancel, 9000);
+    try {
+      const response = await fetcher(
+        "https://citymaps.capetown.gov.za/agsext/rest/services/Theme_Based/" +
+          config.layer +
+          "/query?" +
+          params,
+        { signal: controller.signal, credentials: "omit" },
+      );
+      if (!response.ok) return result;
+      const body = await response.json();
+      if (
+        body.error ||
+        body.exceededTransferLimit ||
+        !Array.isArray(body.features) ||
+        body.features.length >= 20
+      )
+        return result;
+      const records = body.features.map((feature: { attributes?: Row }) => feature?.attributes);
+      if (records.some((row: Row | undefined) => !row || typeof row !== "object")) return result;
+      const values = [
+        ...new Set<string>(
+          records.map((row: Row) =>
+            config.fields
+              .split(",")
+              .map((field) => value(row[field]))
+              .filter(Boolean)
+              .join(" · "),
+          ),
+        ),
+      ];
+      if (values.includes("")) return result;
+      return { ...result, status: values.length ? "found" : "missing", values };
+    } catch {
+      return result;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+  // Only check the location after a municipal record has matched the full cadastral identifier.
+  // The selected point is approximate; intersecting a layer cannot establish parcel-wide coverage.
+  const planning =
+    point &&
+    Number.isFinite(point.lng) &&
+    Number.isFinite(point.lat) &&
+    point.lng >= 18.25 &&
+    point.lng <= 19.1 &&
+    point.lat >= -34.4 &&
+    point.lat <= -33.4 &&
+    (addresses?.length || zones?.length) &&
+    !signal.aborted
+      ? Promise.all([planningLayer("heritage"), planningLayer("environmental")])
+      : null;
   const retrievedAt = new Date().toISOString();
   function result(
     dataset: Dataset,
@@ -184,6 +276,7 @@ export async function retrieveCapeTownContext(
     if (records && records.length > 1) suburbValuation.status = "conflicting";
     suburbValuation.retrievedAt = new Date().toISOString();
   }
+  const planningResults = planning ? await planning : null;
   return {
     address: result("address", addresses, (row) =>
       value(row.STR_NAME) && /^[1-9]\d*$/.test(value(row.ADR_NO))
@@ -203,5 +296,8 @@ export async function retrieveCapeTownContext(
     legalStatus: result("address", addresses, (row) => value(row.LU_LGL_STS_DSCR)),
     ward: result("address", addresses, (row) => value(row.WARD_NAME)),
     suburbValuation,
+    ...(planningResults
+      ? { planningContext: { heritage: planningResults[0], environmental: planningResults[1] } }
+      : {}),
   };
 }
