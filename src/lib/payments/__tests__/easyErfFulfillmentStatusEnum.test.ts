@@ -1,3 +1,4 @@
+import { orderStatus } from "../../humanReview/founderOperations";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,8 +25,10 @@ describe("Easy Erf fulfillment status compatibility", () => {
   it("normalizes fulfilling/complete back to the product lifecycle labels", () => {
     expect(migration).toContain("when 'fulfilling' then 'processing'");
     expect(migration).toContain("when 'complete' then 'ready'");
-    expect(founderRoute).toContain('status === "fulfilling" ? "processing"');
-    expect(founderRoute).toContain('status === "complete" ? "ready"');
+    expect(founderRoute).toContain('from "@/lib/humanReview/founderOperations"');
+    expect(founderRoute).toContain("orderStatus(order)");
+    expect(orderStatus({ status: "paid", status_enum: "fulfilling" })).toBe("processing");
+    expect(orderStatus({ status: "processing", status_enum: "complete" })).toBe("ready");
     expect(customerRoute).toContain("customerReportStatus(order)");
     expect(customerPresentation).toContain('status === "fulfilling" ? "processing"');
     expect(customerPresentation).toContain('status === "complete" ? "ready"');

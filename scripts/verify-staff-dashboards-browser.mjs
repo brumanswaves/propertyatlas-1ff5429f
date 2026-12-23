@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { chromium } from "playwright";
+import "./verify-mobile-network.mjs";
+const { chromium } = await import(process.env.EASY_ERF_PLAYWRIGHT_MODULE || "playwright");
 
 // Built application, synthetic accounts and intercepted backend. Real permission
 // enforcement is separately exercised by verify-shared-investigation-browser.
@@ -25,12 +26,12 @@ function sessionFor(actor) {
 const metadata = {
   id: A, parcel_id: parcel, report_type: "human_review", status: "processing", status_enum: "fulfilling",
   provider: "stripe", price_cents: 99900, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
-  completed_at: null, payment_mode: "TEST", has_property_reference: true, has_review_focus: true, has_report_content: true,
+  completed_at: null, payment_mode: "LIVE", has_property_reference: true, has_review_focus: true, has_report_content: true,
 };
 const detail = { ...metadata, user_id: B, review_focus: "property_check", review_content: null,
-  payload: { orderKind: "easy_erf_investigation", livemode: false, propertyReference: "Erf 1570 synthetic staff work" } };
+  payload: { orderKind: "easy_erf_investigation", livemode: true, propertyReference: "Erf 1570 synthetic staff work" } };
 const checks = [], network = [], errors = [];
-const browser = await chromium.launch({ headless: true, channel: process.env.EASY_ERF_BROWSER_CHANNEL || undefined });
+const browser = await chromium.launch({ headless: true, executablePath: process.env.EASY_ERF_CHROMIUM_PATH || undefined, channel: process.env.EASY_ERF_BROWSER_CHANNEL || undefined });
 async function fixture(actor, width) {
   const state = { actor, ready: false, approvals: [], empty: false, suspended: false, delayed: null, renewal: null, roleRevoked: false };
   const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: "block" });
@@ -40,6 +41,10 @@ async function fixture(actor, width) {
   await context.route("**/*", async route => {
     const request = route.request(), url = new URL(request.url());
     const json = (value, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(value) });
+    if (url.pathname === "/functions/v1/easy-erf-r999-checkout") {
+      assert.deepEqual(request.postDataJSON(), { action: "public_status" });
+      return json({ok:true, available:true});
+    }
     if (url.pathname.startsWith("/auth/v1/")) {
       if (url.pathname.endsWith("/user")) {
         if (state.renewal && request.headers().authorization === `Bearer ${state.renewal.session.access_token}`) {

@@ -437,7 +437,7 @@ async function verifyPaymentDesk() {
       assert.equal(new URL(admin.url()).hash, `#order-${A}`);
       await admin.getByText("3. Review and deliver").waitFor();
       assert.ok(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-      await admin.getByText("Customer request and context").click();
+      await admin.getByText("Customer request and context", {exact:true}).click();
       await admin.getByText("Customer emphasis", {exact:true}).waitFor();
       await admin.screenshot({ path: resolve(artifacts,"selected-order.png"), fullPage:true });
       await admin.goto(`${baseUrl}/investigator`);
