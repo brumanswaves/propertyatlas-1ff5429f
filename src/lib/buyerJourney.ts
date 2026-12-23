@@ -23,7 +23,9 @@ export function stage(name: BuyerStage) {
 }
 
 // This can only hide checkout. Server-side arming, eligibility and payment checks remain mandatory.
-let pending: Promise<boolean> | undefined;
+// undefined while loading, null when the service cannot confirm a status.
+type OrdersOpen = boolean | null | undefined;
+let pending: Promise<boolean | null> | undefined;
 
 function readAvailability() {
   pending ??= import("@/integrations/supabase/client")
@@ -31,17 +33,20 @@ function readAvailability() {
       const { data, error } = await supabase.functions.invoke("easy-erf-r999-checkout", {
         body: { action: "public_status" },
       });
-      return !error && data?.ok === true && data.available === true;
+      if (error) return null;
+      if (data?.ok === true && data.available === true) return true;
+      if (data?.ok === true && data.available === false) return false;
+      return null;
     })
-    .catch(() => false)
+    .catch(() => null)
     .finally(() => {
       pending = undefined;
     });
   return pending;
 }
 
-export function useOrdersOpen(): boolean {
-  const [open, setOpen] = useState(false);
+export function useOrdersOpen(): OrdersOpen {
+  const [open, setOpen] = useState<OrdersOpen>(undefined);
   useEffect(() => {
     let active = true;
     const refresh = () => {

@@ -235,7 +235,11 @@ export function HumanReviewTakeoverCard({
           <h3 className="font-bold">Prefer Easy Erf to investigate for you?</h3>
           <p>A human reviewer checks the records, risks and next steps.</p>
           <p className="mt-1 text-xs font-medium text-slate-700">
-            Paid orders are closed. You can still investigate for free.
+            {openForOrders === undefined
+              ? "Checking review availability…"
+              : openForOrders === null
+                ? "We couldn’t check availability. You can still investigate for free."
+                : "Paid orders are closed. You can still investigate for free."}
           </p>
         </div>
         <a

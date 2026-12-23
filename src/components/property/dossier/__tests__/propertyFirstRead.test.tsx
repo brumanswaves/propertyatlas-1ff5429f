@@ -99,7 +99,20 @@ describe("PropertyFirstRead", () => {
     }
   });
 
-  it("shows the free investigation and no order link while orders are closed", () => {
+  it.each([
+    [undefined, "Checking review availability…"],
+    [null, "We couldn’t check availability."],
+    [false, "Paid orders are closed."],
+  ] as const)("keeps ordering disabled while availability is %s", (status, message) => {
+    const simulated = vi.spyOn(buyerJourney, "useOrdersOpen").mockReturnValue(status);
+    try {
+      checkUnavailableOffer(message);
+    } finally {
+      simulated.mockRestore();
+    }
+  });
+
+  function checkUnavailableOffer(message: string) {
     const input = props();
     const markup = renderToStaticMarkup(
       <PropertyFirstRead
@@ -113,12 +126,14 @@ describe("PropertyFirstRead", () => {
         }
       />,
     );
-    expect(markup).toContain("Paid orders are closed.");
+    expect(markup).toContain(message);
+    if (message !== "Paid orders are closed.")
+      expect(markup).not.toContain("Paid orders are closed.");
     expect(markup).toContain('href="/pricing"');
     expect(markup).not.toContain("Investigate it for me · R999");
     expect(markup).toContain("Investigate this property yourself with Guided Investigation.");
     expect(input.onInvestigate).not.toHaveBeenCalled();
-  });
+  }
 
   it("offers Done-for-You inside the property hero before evidence without starting self-service", (context) => {
     const simulated = vi.spyOn(buyerJourney, "useOrdersOpen").mockReturnValue(true);

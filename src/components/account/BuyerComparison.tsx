@@ -552,7 +552,7 @@ export function BuyerComparison({
           <p className="mb-3 rounded-xl bg-slate-50 p-3 text-sm leading-5">
             Want help checking the evidence? Choose <b>Investigate A</b> or <b>Investigate B</b> to
             see the R999 human review option or continue yourself.
-            {!openForOrders && " Paid orders are closed."}
+            {openForOrders === false && " Paid orders are closed."}
           </p>
           <BuyerQuestions key={questions} text={questions} />
           {row("Parcel reference", (p) => (

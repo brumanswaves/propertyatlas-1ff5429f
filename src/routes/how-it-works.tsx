@@ -125,9 +125,11 @@ function HowItWorks() {
       title="From a plot on the map to a property decision"
       subtitle="Save your shortlist, compare two plots and investigate the one you prefer."
       intro={
-        openForOrders
-          ? "Work through the checks for free or choose a human review for R999."
-          : "The guided investigation is free. Paid orders are closed. You can still see what the R999 human review covers."
+        openForOrders === false
+          ? "The guided investigation is free. Paid orders are closed. You can still see what the R999 human review covers."
+          : openForOrders
+            ? "Work through the checks for free or choose a human review for R999."
+            : "Start a free guided investigation or see what the R999 human review covers."
       }
       heroCta={{ label: "Find a Property", to: "/" }}
     >

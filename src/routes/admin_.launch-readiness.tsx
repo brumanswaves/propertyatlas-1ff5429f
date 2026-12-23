@@ -198,7 +198,11 @@ function FounderLaunchReadiness() {
             </section>
 
             <section className="mt-7 rounded-[2rem] border border-[#0D1B2A]/10 bg-[#0D1B2A] p-6 text-white sm:p-7">
-              <h2 className="text-lg font-semibold">Before the first sale</h2>
+              <h2 className="text-lg font-semibold">
+                {readiness.checkoutAccess === "public"
+                  ? "Public order checks"
+                  : "Before the first sale"}
+              </h2>
               <div className="mt-4 grid gap-3 md:grid-cols-3">
                 <BoundaryStep
                   number="1"
@@ -210,11 +214,25 @@ function FounderLaunchReadiness() {
                   title="Check payment notifications"
                   body="Compare the signed event receipt with the current endpoint. A genuine purchase still needs its own payment and order receipts."
                 />
-                <BoundaryStep
-                  number="3"
-                  title="Confirm the first buyer"
-                  body="Confirm the buyer, reviewer and approved window. Start once within 15 minutes. The Stripe page expires after 31 minutes."
-                />
+                {readiness.checkoutAccess === "public" ? (
+                  <BoundaryStep
+                    number="3"
+                    title="Match each payment to one order"
+                    body="Customers need a verified account and a saved plot. No invitation is needed. Before assigning a reviewer, match the R999 payment to exactly one paid order for that customer and plot."
+                  />
+                ) : readiness.checkoutAccess === "private" ? (
+                  <BoundaryStep
+                    number="3"
+                    title="Confirm the invited buyer"
+                    body="Confirm the buyer, reviewer and approved window. Start once within 15 minutes. The Stripe page expires after 31 minutes."
+                  />
+                ) : (
+                  <BoundaryStep
+                    number="3"
+                    title="Check who can order"
+                    body="Access is unconfirmed. Keep checkout closed until the access setting is verified."
+                  />
+                )}
               </div>
               <p className="mt-5 text-[11px] leading-5 text-white/55">
                 Repository merge, Supabase deployment, Stripe profile edits, secret changes, live

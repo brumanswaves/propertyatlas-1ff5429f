@@ -192,7 +192,7 @@ export function BuyerHome({
               >
                 What the R999 review covers <ArrowRight size={17} />
               </Link>
-              {!openForOrders && (
+              {openForOrders === false && (
                 <p className="text-sm text-slate-600">Paid orders are currently closed.</p>
               )}
             </div>

@@ -246,7 +246,7 @@ function PricingSelection() {
   // The source identifies which screen to ask for. It never grants eligibility.
   const privateVisit = sourceSurface === "pilot";
   const publicOpen = useOrdersOpen();
-  const hostedVisit = privateVisit || publicOpen;
+  const hostedVisit = privateVisit || publicOpen === true;
   useEffect(() => {
     if (!hostedVisit || !authReady || !signedInUserId || !isConfirmedParcelId(parcelId)) return;
     const generation = checkoutLifetime.current.generation;
@@ -479,6 +479,15 @@ function PricingSelection() {
                   "Checkout is unavailable for this account and plot. Check your invitation with Easy Erf."
                 )}
               </div>
+            ) : publicOpen === undefined ? (
+              <p role="status" className="mt-4 text-sm font-semibold text-amber-200">
+                Checking whether you can order a review…
+              </p>
+            ) : publicOpen === null ? (
+              <p role="status" className="mt-4 text-sm font-semibold text-amber-200">
+                We couldn’t check availability. Refresh this page to try again, or investigate for
+                free.
+              </p>
             ) : publicOpen ? (
               <div role="status" className="mt-5 text-base font-semibold text-amber-200">
                 {!selectionReady || !authReady || checkingInvite ? (

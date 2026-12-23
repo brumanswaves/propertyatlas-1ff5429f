@@ -119,12 +119,20 @@ async function waitFor(url, child) {
   }
   throw new Error("Isolated process did not become available");
 }
+// Only the exact anonymous status query is simulated. Never forward a checkout request.
+function isPublicStatusRead(request) {
+  return request.url() === gatewayUrl + "/functions/v1/easy-erf-r999-checkout" &&
+    request.method() === "POST" && request.postData() === JSON.stringify({ action: "public_status" });
+}
 async function open(actor, mobile = false, seedSession = true) {
   const context = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 1000 } });
   contexts.push(context);
   if (seedSession) await context.addInitScript(({ session, origin }) => { if (location.origin === origin) localStorage.setItem("sb-127-auth-token", JSON.stringify(session)); }, { session: sessions[actor], origin: appUrl });
   await context.route("**/*", (route) => {
     const url = new URL(route.request().url());
+    if (isPublicStatusRead(route.request())) {
+      return route.fulfill({ status: 200, json: { ok: true, available: false } });
+    }
     if ((url.hostname === "events.mapbox.com" && url.pathname === "/events/v2") ||
         (url.hostname === "api.mapbox.com" && url.pathname === "/map-sessions/v1")) {
       // These are external-provider fixtures, not permission or application mocks.
@@ -159,8 +167,13 @@ async function open(actor, mobile = false, seedSession = true) {
 async function verifyCustomerEntry() {
   const page = await open("a");
   const checkoutAttempts = [];
+  let statusReads = 0;
   page.context().on("request", (request) => {
     const url = new URL(request.url());
+    if (isPublicStatusRead(request)) {
+      statusReads++;
+      return;
+    }
     if (url.pathname.endsWith("/easy-erf-r999-checkout") || /(^|\.)stripe\.com$/.test(url.hostname)) {
       checkoutAttempts.push(url.hostname + url.pathname);
     }
@@ -205,6 +218,7 @@ async function verifyCustomerEntry() {
     await info.close();
   }
   assert.equal(page.url(), originalUrl);
+  assert.ok(statusReads > 0, "Closed status must be confirmed by the isolated fixture");
   assert.deepEqual(checkoutAttempts, []);
   await page.getByRole("button", { name: "Report", exact: true }).click();
   await page.getByText("Self-service investigation · Not human reviewed.", { exact: true }).waitFor();
