@@ -1,0 +1,156 @@
+import { buildSgDocumentUrl } from "@/lib/research/sgDocument";
+import type { NormalizedOfficialParcel } from "@/lib/parcels/officialParcelId";
+
+const service = "https://services6.arcgis.com/nyYfO9SxHU2ChQd9/arcgis/rest/services";
+export const capeTownOpenData = "https://odp-cctegis.opendata.arcgis.com/";
+export const capeTownTerms =
+  "https://www.capetown.gov.za/general/city-of-cape-town-open-data-terms-of-use/";
+const datasets = {
+  address: {
+    url: service + "/Property/FeatureServer/0/query",
+    item: "https://www.arcgis.com/home/item.html?id=7c59bb7a1b724d11a70d3db591233df1",
+    fields:
+      "SG26_CODE,ADR_NO,ADR_NO_SFX,STR_NAME,LU_STR_NAME_TYPE,OFC_SBRB_NAME,WARD_NAME,LU_LGL_STS_DSCR",
+  },
+  zoning: {
+    url: service + "/Zoning/FeatureServer/0/query",
+    item: "https://www.arcgis.com/home/item.html?id=f9fa900cf08d4036a5a8f033a14ff8a0",
+    fields: "SG26_CODE,INT_ZONE_CODE,INT_ZONE_DESC",
+  },
+} as const;
+type Dataset = keyof typeof datasets;
+type Row = Record<string, unknown>;
+export type MunicipalLookup = {
+  status: "found" | "missing" | "unavailable" | "conflicting";
+  values: string[];
+  source: string;
+  retrievedAt: string;
+};
+export type MunicipalPropertyContext = {
+  address: MunicipalLookup;
+  zoning: MunicipalLookup;
+  legalStatus: MunicipalLookup;
+  ward: MunicipalLookup;
+};
+
+export function capeTownSg26(parcel: NormalizedOfficialParcel): string | null {
+  if (parcel.source !== "csg" || parcel.rawProperties?.propertyatlas_test_geometry) return null;
+  const lpi = parcel.lpi?.trim().toUpperCase();
+  if (!lpi || !/^C\d{20}$/.test(lpi) || parcel.id.toLowerCase() !== "csg:lpi:" + lpi.toLowerCase())
+    return null;
+  if (
+    !buildSgDocumentUrl({
+      parcelId: parcel.id,
+      lpi,
+      parcelKey: parcel.parcelKey,
+      erfNumber: parcel.erfNumber,
+      portion: parcel.portion,
+      province: parcel.province,
+    }).shown
+  )
+    return null;
+  const municipality = parcel.municipality?.toLowerCase() ?? "";
+  const point = parcel.coordinates;
+  // A bounding rectangle is only a request limiter. Exact cadastral identity,
+  // not proximity, determines whether a returned record belongs to this parcel.
+  const nearCapeTown =
+    point && point.lng >= 18.25 && point.lng <= 19.1 && point.lat >= -34.4 && point.lat <= -33.4;
+  if (!municipality.includes("cape town") && !nearCapeTown) return null;
+  // The open-data full-title cadastral tables use SG21 plus five zero digits.
+  // Never infer a sectional-title unit from the parent parcel.
+  return lpi + "00000";
+}
+
+function value(raw: unknown): string {
+  return typeof raw === "string" || (typeof raw === "number" && Number.isFinite(raw))
+    ? String(raw).trim().slice(0, 250)
+    : "";
+}
+
+export async function retrieveCapeTownContext(
+  code: string,
+  signal: AbortSignal,
+  fetcher = fetch,
+): Promise<MunicipalPropertyContext> {
+  if (!/^C\d{25}$/.test(code)) throw new Error("Invalid cadastral identifier");
+  async function rows(dataset: Dataset): Promise<Row[] | null> {
+    const config = datasets[dataset];
+    const params = new URLSearchParams({
+      where: "SG26_CODE='" + code + "'",
+      outFields: config.fields,
+      returnGeometry: "false",
+      resultRecordCount: "20",
+      f: "json",
+    });
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    if (signal.aborted) cancel();
+    const timeout = setTimeout(cancel, 9000);
+    try {
+      const response = await fetcher(config.url + "?" + params, {
+        signal: controller.signal,
+        credentials: "omit",
+      });
+      if (!response.ok) return null;
+      const body = await response.json();
+      if (
+        body.error ||
+        body.exceededTransferLimit ||
+        !Array.isArray(body.features) ||
+        body.features.length >= 20
+      )
+        return null;
+      const results = body.features.map((f: { attributes?: Row }) => f?.attributes);
+      if (results.some((row: Row | undefined) => !row || row.SG26_CODE !== code)) return null;
+      return results;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+  const [addresses, zones] = await Promise.all([rows("address"), rows("zoning")]);
+  const retrievedAt = new Date().toISOString();
+  function result(
+    dataset: Dataset,
+    records: Row[] | null,
+    format: (row: Row) => string,
+  ): MunicipalLookup {
+    const values = [...new Set((records ?? []).map(format).filter(Boolean))];
+    const incomplete = records?.some((row) => !format(row)) ?? false;
+    return {
+      status:
+        records === null
+          ? "unavailable"
+          : values.length > 1 || (values.length && incomplete)
+            ? "conflicting"
+            : values.length
+              ? "found"
+              : "missing",
+      values,
+      source: datasets[dataset].item,
+      retrievedAt,
+    };
+  }
+  return {
+    address: result("address", addresses, (row) =>
+      value(row.STR_NAME) && /^[1-9]\d*$/.test(value(row.ADR_NO))
+        ? [
+            [value(row.ADR_NO), value(row.ADR_NO_SFX)].join("").trim(),
+            value(row.STR_NAME),
+            value(row.LU_STR_NAME_TYPE),
+            value(row.OFC_SBRB_NAME),
+          ]
+            .filter(Boolean)
+            .join(" ")
+        : "",
+    ),
+    zoning: result("zoning", zones, (row) =>
+      [value(row.INT_ZONE_CODE), value(row.INT_ZONE_DESC)].filter(Boolean).join(" · "),
+    ),
+    legalStatus: result("address", addresses, (row) => value(row.LU_LGL_STS_DSCR)),
+    ward: result("address", addresses, (row) => value(row.WARD_NAME)),
+  };
+}

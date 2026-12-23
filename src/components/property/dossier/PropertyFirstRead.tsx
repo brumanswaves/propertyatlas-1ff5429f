@@ -1,4 +1,5 @@
 import { BuyerCheck } from "./BuyerCheck";
+import { InstantPropertyReport } from "./InstantPropertyReport";
 import type { ReactNode } from "react";
 import {
   ArrowRight,
@@ -8,7 +9,6 @@ import {
   ClipboardCheck,
   FileSearch,
   FolderOpen,
-  Landmark,
   MapPin,
   Ruler,
   ShieldCheck,
@@ -555,44 +555,13 @@ export function PropertyFirstRead(props: PropertyFirstReadProps) {
         </div>
       </section>
 
-      <section aria-labelledby="property-facts-heading">
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#FF6A00]">
-              Canonical parcel
-            </p>
-            <h2
-              id="property-facts-heading"
-              className="mt-1 text-2xl font-semibold tracking-tight text-[#0D1B2A]"
-            >
-              Property facts
-            </h2>
-          </div>
-          <Landmark className="h-7 w-7 text-[#0D1B2A]/28" />
-        </div>
-        <dl className="mt-4 grid overflow-hidden rounded-lg border border-[#0D1B2A]/10 bg-white shadow-[0_18px_50px_-42px_rgba(13,27,42,0.5)] sm:grid-cols-2 lg:grid-cols-3">
-          {model.facts.map((fact) => (
-            <div
-              key={fact.label}
-              className="min-w-0 border-b border-r border-[#0D1B2A]/8 p-4 last:border-b-0"
-            >
-              <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#64748B]">
-                {fact.label}
-              </dt>
-              <dd className="mt-1 break-words text-sm font-semibold text-[#0D1B2A]">
-                {fact.value}
-              </dd>
-              {fact.note && <p className="mt-1 text-xs leading-5 text-[#0D1B2A]/55">{fact.note}</p>}
-            </div>
-          ))}
-        </dl>
-        {model.area?.warning && (
-          <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900">
-            {model.area.warning}
-          </p>
-        )}
-      </section>
-
+      <InstantPropertyReport
+        key={props.parcel.id}
+        parcel={props.parcel}
+        model={model}
+        identityUncertain={identityUncertain}
+        onInvestigate={props.onInvestigate}
+      />
       {props.askSlot}
 
       <section aria-labelledby="evidence-status-heading">
