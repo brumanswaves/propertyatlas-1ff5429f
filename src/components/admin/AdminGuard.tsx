@@ -80,7 +80,7 @@ export function AdminGuard({ children, allowAssignedInvestigations = false, redi
         <OperationsLink href="/admin/users">Users & Investigators</OperationsLink>
         <OperationsLink href="/investigator">Investigator Dashboard</OperationsLink>
         <OperationsLink href="/admin/entitlements">Entitlements</OperationsLink>
-        <OperationsLink href="/admin/launch-readiness">Launch</OperationsLink>
+        <OperationsLink href="/admin/launch-readiness">Payments</OperationsLink>
         <OperationsLink href="/admin/readiness">Providers</OperationsLink>
         <OperationsLink href="/admin/public-data-debug">Data debug</OperationsLink>
       </nav>}

@@ -16,6 +16,15 @@ import {
   UserRoundSearch,
   UsersRound,
 } from "lucide-react";
+import { useStaffAccess } from "@/lib/auth/StaffAccess";
+import { useOrdersOpen } from "@/lib/buyerJourney";
+import {
+  orderStatus,
+  paymentKind,
+  southAfricaTime,
+  workStep,
+} from "@/lib/humanReview/founderOperations";
+import { reportOrderMode } from "@/lib/humanReview/founderQueueSafety";
 import { TopNav } from "@/components/layout/TopNav";
 import { Footer } from "@/components/layout/Footer";
 import { supabase } from "@/integrations/supabase/client";
@@ -38,6 +47,7 @@ type ReportOrderRow = {
   status_enum: string | null;
   provider_id: string | null;
   provider: string;
+  review_request_id: string | null;
   payload: unknown;
   price_cents: number;
   created_at: string;
@@ -72,9 +82,10 @@ type ProviderHealth = {
 };
 
 function AdminPage() {
+  const { user } = useStaffAccess();
   return (
     <AdminGuard redirectInvestigator>
-      <FounderOperations />
+      <FounderOperations key={user?.id} />
     </AdminGuard>
   );
 }
@@ -88,21 +99,107 @@ function FounderOperations() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [checked, setChecked] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(true);
+  const [orderError, setOrderError] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [windowId, setWindowId] = useState(0);
+  const refresh = () => {
+    setPaused(false);
+    setWindowId((value) => value + 1);
+    setRevision((value) => value + 1);
+  };
+
+  useEffect(() => {
+    const resume = () => {
+      if (!document.hidden) refresh();
+    };
+    document.addEventListener("visibilitychange", resume);
+    // Bound unattended requests even if the page is left open overnight.
+    let remaining = 30;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      setRevision((value) => value + 1);
+      if (--remaining === 0) {
+        setPaused(true);
+        window.clearInterval(timer);
+      }
+    }, 60000);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.clearInterval(timer);
+    };
+  }, [windowId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setRefreshing(true);
+    void (async () => {
+      try {
+        // Only project the fields needed for reconciliation. Never fetch report text,
+        // investigation notes or the full Stripe payload in the refresh loop.
+        const { data, error, count } = await supabase
+          .from("report_orders")
+          .select(
+            "id,user_id,parcel_id,review_request_id,report_type,status,status_enum,provider_id,provider,price_cents,created_at,updated_at,failure_reason,completed_at,propertyReference:payload->>propertyReference,customerEmail:payload->>customerEmail,recordedAt:payload->>recordedAt,orderKind:payload->>orderKind,clientReferenceId:payload->>clientReferenceId,currency:payload->>currency,paymentStatus:payload->>paymentStatus,livemode:payload->livemode",
+            { count: "exact" },
+          )
+          .order("created_at", { ascending: false })
+          .limit(40)
+          .abortSignal(signal);
+        if (signal.aborted) return;
+        if (error || !data) throw new Error("Orders unavailable");
+        setOrders(
+          data.map(
+            ({
+              propertyReference,
+              customerEmail,
+              recordedAt,
+              orderKind,
+              clientReferenceId,
+              currency,
+              paymentStatus,
+              livemode,
+              ...row
+            }) => ({
+              ...row,
+              payload: {
+                propertyReference,
+                customerEmail,
+                recordedAt,
+                orderKind,
+                clientReferenceId,
+                currency,
+                paymentStatus,
+                livemode,
+              },
+            }),
+          ),
+        );
+        setOrderCount(count);
+        setChecked(new Date().toISOString());
+        setOrderError(false);
+      } catch {
+        if (signal.aborted) return;
+        setOrders([]);
+        setOrderCount(null);
+        setOrderError(true);
+      } finally {
+        if (!signal.aborted) setRefreshing(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [revision]);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
 
     void (async () => {
-      const [countResult, orderResult, auditResult, settingsResult] = await Promise.all([
-        supabase.from("report_orders").select("id", { count: "exact", head: true }),
-        supabase
-          .from("report_orders")
-          .select(
-            "id,user_id,parcel_id,report_type,status,status_enum,provider_id,provider,payload,price_cents,created_at,updated_at,failure_reason,completed_at",
-          )
-          .order("created_at", { ascending: false })
-          .limit(40),
+      const [auditResult, settingsResult] = await Promise.all([
         supabase
           .from("provider_audit_log")
           .select("id,user_id,provider,action,resource_id,status,error_code,latency_ms,at")
@@ -116,11 +213,7 @@ function FounderOperations() {
 
       if (cancelled) return;
 
-      const firstError =
-        countResult.error ?? orderResult.error ?? auditResult.error ?? settingsResult.error ?? null;
-
-      setOrderCount(countResult.count ?? 0);
-      setOrders((orderResult.data ?? []) as ReportOrderRow[]);
+      const firstError = auditResult.error ?? settingsResult.error;
       setAuditRows((auditResult.data ?? []) as ProviderAuditRow[]);
       setProviderSettings((settingsResult.data ?? []) as ProviderSettingRow[]);
       setLoadError(firstError?.message ?? null);
@@ -152,11 +245,6 @@ function FounderOperations() {
   const operationalSummary = useMemo(() => {
     const recentErrors = auditRows.filter((row) => row.status !== "ok").length;
     const failedOrders = orders.filter((order) => orderStatus(order) === "failed").length;
-    const doneForYouNeedsAction = orders.filter(
-      (order) =>
-        orderPayloadText(order, "orderKind") === "easy_erf_investigation" &&
-        orderStatus(order) !== "ready",
-    ).length;
     const users = new Set<string>();
     for (const order of orders) if (order.user_id) users.add(order.user_id);
     for (const row of auditRows) if (row.user_id) users.add(row.user_id);
@@ -165,7 +253,6 @@ function FounderOperations() {
     return {
       recentErrors,
       failedOrders,
-      doneForYouNeedsAction,
       recentUsers: users.size,
       enabledProviders,
     };
@@ -174,7 +261,7 @@ function FounderOperations() {
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <TopNav />
-      <main className="ee-workspace mx-auto w-full max-w-7xl flex-1 px-4 pb-16 pt-28 sm:px-6">
+      <main className="ee-workspace mx-auto w-full max-w-7xl flex-1 px-4 pb-16 pt-36 sm:px-6">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -210,33 +297,15 @@ function FounderOperations() {
           </div>
         </header>
 
-        <section
-          className="mt-6 overflow-hidden rounded-[1.5rem] border-2 border-[#FF6A00]/35 bg-[#FFF7ED] shadow-soft"
-          data-done-for-you-admin-priority
-        >
-          <div className="grid gap-4 p-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#B24A00]">
-                Customer work first
-              </div>
-              <h2 className="mt-1 text-xl font-semibold text-[#0D1B2A]">
-                {loading
-                  ? "Checking the Done-for-You queue..."
-                  : `${operationalSummary.doneForYouNeedsAction} investigation${operationalSummary.doneForYouNeedsAction === 1 ? "" : "s"} need attention`}
-              </h2>
-              <p className="mt-1 text-sm leading-6 text-[#64748B]">
-                Open the queue to see one clear UP NEXT action. Failed orders are shown as Needs
-                recovery and can be reopened without losing their saved evidence.
-              </p>
-            </div>
-            <Link
-              to="/investigator"
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#0D1B2A] px-5 py-2 text-sm font-semibold text-white"
-            >
-              Open investigation queue <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
-        </section>
+        <PaymentInbox
+          paused={paused}
+          revision={revision}
+          orders={orders}
+          checked={checked}
+          refreshing={refreshing}
+          error={orderError}
+          refresh={refresh}
+        />
 
         <nav className="mt-6 flex gap-2 overflow-x-auto pb-1 text-xs font-semibold">
           <Anchor href="#overview">Overview</Anchor>
@@ -267,12 +336,18 @@ function FounderOperations() {
             <MetricCard
               icon={<ReceiptText className="h-4 w-4" />}
               label="Report orders tracked"
-              value={loading ? "..." : String(orderCount ?? 0)}
+              value={orderError ? "Unavailable" : String(orderCount ?? "...")}
             />
             <MetricCard
               icon={<AlertCircle className="h-4 w-4" />}
               label="Needs recovery"
-              value={loading ? "..." : String(operationalSummary.failedOrders)}
+              value={
+                orderError
+                  ? "Unavailable"
+                  : !checked
+                    ? "..."
+                    : String(operationalSummary.failedOrders)
+              }
               attention={operationalSummary.failedOrders > 0}
               detail={`Within the ${orders.length} most recent loaded orders`}
             />
@@ -305,7 +380,9 @@ function FounderOperations() {
             description="Open an order to inspect its exact property, customer, status and report history. Use the Done-for-You queue for the guided work sequence."
           />
           <div className="mt-4 overflow-hidden rounded-2xl border border-border bg-card shadow-soft">
-            {loading ? (
+            {orderError ? (
+              <p className="p-4">Order history unavailable. Refresh payments to retry.</p>
+            ) : !checked ? (
               <LoadingRows />
             ) : orders.length === 0 ? (
               <EmptyOperationalState
@@ -359,6 +436,9 @@ function FounderOperations() {
                           {readableLabel(order.provider || order.provider_id || "Not recorded")}
                         </td>
                         <td className="px-4 py-3">
+                          <span className="mr-2 font-semibold">
+                            {reportOrderMode(order.payload)}
+                          </span>
                           <StatusChip status={orderStatus(order)} />
                         </td>
                         <td className="px-4 py-3 tabular-nums">
@@ -761,9 +841,164 @@ function orderPayloadText(order: ReportOrderRow, key: string) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-function orderStatus(order: ReportOrderRow) {
-  const status = (order.status_enum ?? order.status ?? "unknown").toLowerCase();
-  return status === "fulfilling" ? "processing" : status === "complete" ? "ready" : status;
+function PaymentInbox({
+  paused,
+  revision,
+  orders,
+  checked,
+  refreshing,
+  error,
+  refresh,
+}: {
+  paused: boolean;
+  revision: number;
+  orders: ReportOrderRow[];
+  checked: string | null;
+  refreshing: boolean;
+  error: boolean;
+  refresh: () => void;
+}) {
+  const open = useOrdersOpen(revision);
+  const paid = orders.filter((order) => paymentKind(order) === "paid");
+  const exceptions = orders.filter((order) => paymentKind(order) === "check");
+  const active = paid.filter((order) => orderStatus(order) !== "ready");
+  const delivered = paid.filter((order) => orderStatus(order) === "ready");
+  function card(order: ReportOrderRow) {
+    const step = workStep(orderStatus(order));
+    return (
+      <li
+        key={order.id}
+        className="grid min-w-0 gap-3 border-t border-slate-200 py-5 md:grid-cols-[1fr_1fr_auto] md:items-center"
+      >
+        <div className="min-w-0 break-words">
+          <p className="font-semibold text-teal-800">R999 paid · {step.label}</p>
+          <h3 className="mt-1 text-lg font-bold">
+            {orderPayloadText(order, "propertyReference") ?? order.parcel_id}
+          </h3>
+          <p>
+            {orderPayloadText(order, "customerEmail") ??
+              shortId(order.user_id ?? "Account unavailable")}
+          </p>
+          <p className="mt-1 text-sm text-slate-600">
+            Recorded {southAfricaTime(orderPayloadText(order, "recordedAt") ?? order.created_at)}
+          </p>
+          <p className="text-xs text-slate-500">Order {shortId(order.id)}</p>
+        </div>
+        <p className="text-base leading-6 text-slate-700">{step.hint}</p>
+        <a
+          className="inline-flex min-h-12 items-center justify-center rounded-xl bg-[#102638] px-4 py-3 font-semibold text-white"
+          href={`/admin/fulfillment#order-${order.id}`}
+        >
+          {step.action}
+        </a>
+      </li>
+    );
+  }
+  return (
+    <section
+      id="payments"
+      data-done-for-you-admin-priority
+      className="mt-6 scroll-mt-32 rounded-3xl border border-slate-200 bg-white p-4 text-[#102638] shadow-soft sm:p-6"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link
+          to="/admin/launch-readiness"
+          className={`inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-semibold ${open ? "bg-teal-50 text-teal-900" : "bg-amber-50 text-amber-900"}`}
+        >
+          {open === true
+            ? "Public R999 checkout is on"
+            : open === false
+              ? "Public checkout is off"
+              : open === null
+                ? "Checkout status unavailable"
+                : "Checking checkout…"}{" "}
+          <ArrowRight className="ml-2 h-4 w-4" />
+        </Link>
+        <button
+          className="min-h-11 rounded-xl border border-slate-300 px-4 font-semibold"
+          type="button"
+          onClick={refresh}
+          disabled={refreshing}
+        >
+          {refreshing ? "Checking payments…" : "Refresh payments"}
+        </button>
+      </div>
+      <h2 className="mt-4 text-2xl font-semibold">Paid investigations</h2>
+      <p className="mt-1 text-sm leading-6 text-slate-600">
+        Live Stripe payments in the latest 40 orders. Test orders are excluded.{" "}
+        {paused
+          ? "Automatic checks paused. Refresh payments to restart."
+          : "Updates every minute for 30 minutes while this tab is visible."}
+      </p>
+      <div role="status" className="my-3 text-sm font-medium">
+        {error ? (
+          <p className="rounded-xl bg-amber-50 p-3 text-amber-950">
+            Payments could not be loaded. Refresh before relying on this list.
+          </p>
+        ) : !checked ? (
+          "Checking orders…"
+        ) : (
+          <>
+            <span className="block text-slate-600">Last checked {southAfricaTime(checked)}</span>
+            <span className="mt-1 block font-semibold">
+              {active.length} to work on · {delivered.length} delivered
+            </span>
+          </>
+        )}
+      </div>
+      {checked && !error && (
+        <>
+          {exceptions.length > 0 && (
+            <div className="mb-4 rounded-xl bg-amber-50 p-4 text-amber-950">
+              <strong>Payment details need checking</strong>
+              <p>
+                Match the Stripe receipt, customer and plot before starting work. These orders are
+                excluded from sales.
+              </p>
+              {exceptions.map((order) => (
+                <a
+                  key={order.id}
+                  href={`/admin/fulfillment#order-${order.id}`}
+                  className="block py-2 font-semibold underline"
+                >
+                  Check order {shortId(order.id)}
+                </a>
+              ))}
+            </div>
+          )}
+          {active.length > 0 ? (
+            <ul>{active.map(card)}</ul>
+          ) : (
+            <p className="rounded-xl bg-slate-50 p-4">
+              {paid.length
+                ? "All matched payments shown here have delivered reports."
+                : "No confirmed live R999 payments in these orders."}
+            </p>
+          )}
+          {delivered.length > 0 && (
+            <details className="my-3">
+              <summary className="cursor-pointer py-3 font-semibold">
+                Delivered investigations ({delivered.length})
+              </summary>
+              <ul>{delivered.map(card)}</ul>
+            </details>
+          )}
+        </>
+      )}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-xl text-sm text-slate-600">
+          For older work, open the investigation queue. If a customer has a receipt but no order
+          appears, check Stripe before asking them to pay again.
+        </p>
+        <Link
+          to="/investigator"
+          className="inline-flex min-h-11 items-center gap-2 font-semibold underline"
+        >
+          Open investigation queue <ArrowRight className="h-4 w-4" />
+        </Link>
+      </div>
+    </section>
+  );
 }
 
 function readableLabel(value: string) {

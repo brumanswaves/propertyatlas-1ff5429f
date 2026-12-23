@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { chromium } from "playwright";
+import "./verify-mobile-network.mjs";
+const { chromium } = await import(process.env.EASY_ERF_PLAYWRIGHT_MODULE || "playwright");
 
 // This operates the built app, but never sends a request to a real backend.
 const baseUrl = process.env.EASY_ERF_BROWSER_BASE_URL || "http://127.0.0.1:4173";
@@ -94,7 +95,7 @@ function investigationSnapshot(id) {
 const WORKER = "77777777-7777-4777-8777-777777777777";
 const selectionAtRequest = new WeakMap();
 let notification = { ok: true, emailAccepted: true };
-const browser = await chromium.launch({ headless: true, channel: process.env.EASY_ERF_BROWSER_CHANNEL || undefined });
+const browser = await chromium.launch({ headless: true, executablePath: process.env.EASY_ERF_CHROMIUM_PATH || undefined, channel: process.env.EASY_ERF_BROWSER_CHANNEL || undefined });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, hasTouch: true, serviceWorkers: "block" });
 await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
 await context.addInitScript(({ session }) => {
@@ -242,6 +243,10 @@ await context.route("**/*", async (route) => {
     }
     return json(request.headers().accept?.includes("object+json") ? null : []);
   }
+  if (url.pathname === "/functions/v1/easy-erf-r999-checkout") {
+    assert.deepEqual(request.postDataJSON(), { action: "public_status" });
+    return json({ok:true, available:true});
+  }
   if (url.pathname.startsWith("/functions/v1/")) {
     const body = request.postDataJSON();
     requests.push({ endpoint: url.pathname, ...body });
@@ -343,7 +348,112 @@ async function reopen(id) {
   await dialog.getByRole("button", { name: "Reopen this exact report", exact: true }).click();
   await page.getByRole("button", { name: "Mark this exact report ready", exact: true }).waitFor();
 }
+async function verifyPaymentDesk() {
+  await check("admin payment status, refresh, recovery, delivery and exact paid order at phone and desktop widths", async () => {
+    const before = requests.length;
+    const original = structuredClone(rows[0]);
+    const admin = await context.newPage();
+    admin.setDefaultTimeout(9500);
+    admin.on("pageerror", (error) => failures.push(error.message));
+    let unavailable = false, endpointFailed = false;
+    await admin.route("**/functions/v1/easy-erf-founder-launch-readiness", async (route) => {
+      assert.deepEqual(route.request().postDataJSON(), {});
+      const checks = ["checkout-mode", "stripe-key-mode", "accepted-payment-link", "payment-return-url", "webhook-secret-present", "webhook-endpoint", "stripe-account-capability", "stripe-account-identity", "stripe-business-name", "stripe-business-url", "stripe-business-profile", "live-disarmed", "webhook-signature-match"].map((id) => ({
+        id, label: id, detail: id === "live-disarmed" ? "Keep it OFF" : "Synthetic check",
+        blocking: true, inspectable: id !== "webhook-signature-match",
+        status: id === "live-disarmed" || (endpointFailed && id === "webhook-endpoint") ? "fail" : id === "webhook-signature-match" ? "unknown" : "pass",
+      }));
+      return route.fulfill({ json: { ok: true, observedAt: new Date().toISOString(), requestId: A,
+        checkoutMode: "live", checkoutAccess: "public", liveArmed: true, liveCheckoutGateOpen: true,
+        inspectablePreflightPassed: false, readyForControlledSignatureTest: false, checks } });
+    });
+    await admin.route("**/rest/v1/report_orders?*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.has("id")) return route.fallback();
+      assert.equal(route.request().method(), "GET");
+      if (unavailable) return route.fulfill({ status: 403, json: {message:"Fixture unavailable"} });
+      const columns = url.searchParams.get("select").split(",");
+      assert.ok(!columns.some(key => ["*", "payload", "review_content", "review_context"].includes(key)));
+      const data = rows.map((row) => Object.fromEntries(columns.map((key) => {
+        const [alias, field] = key.split(/:payload->>?/);
+        return [alias, (field ? row.payload[field] : row[alias]) ?? null];
+      })));
+      return route.fulfill({ headers: { "content-range": "0-2/3" }, json: data });
+    });
+    const priority = admin.locator("[data-done-for-you-admin-priority]");
+    const refresh = () => priority.getByRole("button", { name: "Refresh payments" }).click();
+    try {
+      await admin.clock.install();
+      await admin.goto(`${baseUrl}/admin/launch-readiness`);
+      await admin.getByText("Public R999 checkout is on").waitFor();
+      assert.doesNotMatch(await admin.locator("main").innerText(), /blocked|keep it off/i);
+      await admin.getByText("PASSED", { exact:true }).waitFor();
+      await admin.screenshot({ path: resolve(artifacts,"payment-checks.png") });
+      endpointFailed = true;
+      await admin.getByRole("button", {name:"Run preflight"}).click();
+      await admin.getByText(/Some settings failed/).waitFor();
+      await admin.getByText("fail", {exact:true}).waitFor();
+      rows[0].status = rows[0].status_enum = "paid";
+      await admin.getByText("View paid investigations").click();
+      await priority.getByText(/No confirmed live/).waitFor();
+      await priority.getByText("Public R999 checkout is on").waitFor();
+      assert.ok(!(await priority.innerText()).includes(email));
+      rows[0].payload = {...rows[0].payload, orderKind:"easy_erf_investigation", paymentStatus:"paid", currency:"zar", livemode:true, clientReferenceId:B};
+      await refresh();
+      await priority.getByText("Payment details need checking").waitFor();
+      rows[0].review_request_id = B;
+      await admin.clock.fastForward(61000);
+      await priority.getByText("R999 paid · Waiting to start").waitFor();
+      for (const [status, label] of [["fulfilling","In progress"],["failed","Needs recovery"],["complete","Delivered investigations"]]) {
+        rows[0].status_enum = status;
+        await refresh();
+        await priority.getByText(new RegExp(label)).first().waitFor();
+      }
+      unavailable = true;
+      await refresh();
+      await priority.getByText(/Payments could not be loaded/).waitFor();
+      assert.doesNotMatch(await priority.innerText(), /No confirmed live|0 to work on/);
+      unavailable = false;
+      rows[0].status_enum = "paid";
+      await refresh();
+      await priority.getByText("R999 paid · Waiting to start").waitFor();
+      assert.ok((await priority.innerText()).includes(email));
+      assert.ok((await priority.innerText()).includes("SAST"));
+      assert.ok(!(await priority.innerText()).includes("other@example.invalid"));
+      const start = priority.getByRole("link", { name:"Start investigation" });
+      assert.equal(await start.getAttribute("href"), `/admin/fulfillment#order-${A}`);
+      for (const width of [1440, 390]) {
+        await admin.setViewportSize({ width, height: 950 });
+        await priority.scrollIntoViewIfNeeded();
+        const primary = await priority.boundingBox();
+        const diagnostics = await admin.locator("#overview").boundingBox();
+        assert.ok(primary.y < diagnostics.y);
+        assert.ok(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        await priority.getByRole("link", { name: "Open investigation queue" }).click({ trial: true });
+        await priority.screenshot({ path: resolve(artifacts, `admin-priority-${width}.png`) });
+      }
+      await start.click();
+      await admin.getByRole("button", {name:"Start this investigation",exact:true}).waitFor();
+      assert.equal(new URL(admin.url()).hash, `#order-${A}`);
+      await admin.getByText("3. Review and deliver").waitFor();
+      assert.ok(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      await admin.getByText("Customer request and context").click();
+      await admin.getByText("Customer emphasis", {exact:true}).waitFor();
+      await admin.screenshot({ path: resolve(artifacts,"selected-order.png"), fullPage:true });
+      await admin.goto(`${baseUrl}/investigator`);
+      await admin.locator("[data-up-next-investigation]").getByText("LIVE", {exact:true}).waitFor();
+      await admin.getByText("Test and unverified orders", {exact:true}).waitFor();
+      assert.equal(requests.length, before);
+    } finally {
+      rows[0] = original;
+      await admin.close();
+    }
+  });
+}
 try {
+  if (process.argv.includes("--payments-only")) {
+    await verifyPaymentDesk();
+  } else {
   await page.goto(`${baseUrl}/admin/fulfillment`);
   await page.getByRole("heading", { name: "Investigator Dashboard" }).waitFor();
   await page.getByRole("button", { name: "View delivered report", exact: true }).first().waitFor();
@@ -351,7 +461,7 @@ try {
     await page.getByText(/Legacy-format orders, excluded/).click();
     assert.equal(await page.locator("main input, main textarea, main select").count(), 0);
     const buttons = await page.locator("main button").allTextContents();
-    assert.ok(buttons.every((text) => text.trim() === "View delivered report"));
+    assert.ok(buttons.every((text) => ["View delivered report", "Refresh queue"].includes(text.trim())));
     assert.equal(requests.length, 0);
     assert.equal(detailReads.length, 0, "Opening or expanding the queue must not retrieve any report body");
     assert.ok(summaryReads.length > 0);
@@ -594,38 +704,7 @@ try {
     assert.equal(detailReads.length, count, "Queue retry must not read a private report");
     assert.equal(requests.length, 0);
   });
-  await check("admin prioritizes investigation work above secondary diagnostics", async () => {
-    const previousStatus = rows[0].status;
-    rows[0].status = rows[0].status_enum = "failed";
-    rows[0].payload.orderKind = "easy_erf_investigation";
-    // A separate page keeps the admin's existing read projection out of the
-    // fulfillment queue's stricter metadata/detail assertions above.
-    const admin = await context.newPage();
-    admin.on("pageerror", (error) => failures.push(error.message));
-    await admin.route("**/rest/v1/report_orders?*", async (route) => {
-      assert.ok(["GET", "HEAD"].includes(route.request().method()));
-      const columns = new URL(route.request().url()).searchParams.get("select").split(",");
-      await route.fulfill({ status: 200, contentType: "application/json", headers: { "content-range": "0-2/3" },
-        body: route.request().method() === "HEAD" ? "" : JSON.stringify(rows.map((row) => Object.fromEntries(columns.map((key) => [key, row[key] ?? null])))) });
-    });
-    await admin.goto(`${baseUrl}/admin`);
-    const priority = admin.locator("[data-done-for-you-admin-priority]");
-    await priority.getByRole("heading", { name: "1 investigation need attention", exact: true }).waitFor();
-    for (const width of [1440, 390]) {
-      await admin.setViewportSize({ width, height: 950 });
-      await priority.scrollIntoViewIfNeeded();
-      const primary = await priority.boundingBox();
-      const diagnostics = await admin.locator("#overview").boundingBox();
-      assert.ok(primary.y < diagnostics.y);
-      await priority.getByRole("link", { name: "Open investigation queue" }).click({ trial: true });
-      await admin.screenshot({ path: resolve(artifacts, `admin-priority-${width}.png`) });
-    }
-    await priority.getByRole("link", { name: "Open investigation queue" }).click();
-    await admin.getByRole("heading", { name: "Investigator Dashboard" }).waitFor();
-    assert.equal(new URL(admin.url()).hash, "");
-    await admin.close();
-    rows[0].status = rows[0].status_enum = previousStatus;
-  });
+  await verifyPaymentDesk();
   await Promise.all(responseSettlements);
   assert.ok(networkResponses.some((entry) => !entry.id && entry.status === 200));
   assert.ok(networkResponses.some((entry) => entry.id === A && entry.status === 200));
@@ -892,6 +971,7 @@ try {
       await inviteContext.close();
     }
   });
+  }
   assert.deepEqual(failures, []);
   console.log(`VERIFIED built-browser fixture acceptance: ${checks.length} groups; candidate ${sha}; dirty=${Boolean(dirty)}; external backend requests: 0`);
 } catch (error) {

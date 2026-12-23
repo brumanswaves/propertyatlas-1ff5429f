@@ -32,6 +32,7 @@ import {
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
 import { Footer } from "@/components/layout/Footer";
+import { isLiveQueueItem, orderStatus, workStep } from "@/lib/humanReview/founderOperations";
 import { TopNav } from "@/components/layout/TopNav";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -314,6 +315,7 @@ function FounderFulfillmentQueue() {
         ) : (
           <QueueOverview
             loading={loading}
+            onRefresh={() => void refresh()}
             currentOrders={currentOrders}
             legacyOrders={legacyOrders}
             onFocus={focusOrder}
@@ -326,19 +328,23 @@ function FounderFulfillmentQueue() {
 }
 
 function QueueOverview({
+  onRefresh,
   loading,
   currentOrders,
   legacyOrders,
   onFocus,
 }: {
   loading: boolean;
+  onRefresh: () => void;
   currentOrders: FounderQueueSummary[];
   legacyOrders: FounderQueueSummary[];
   onFocus: (orderId: string) => void;
 }) {
   const { isAdmin } = useOperationsAccess();
-  const openCurrent = currentOrders.filter((order) => orderStatus(order) !== "ready");
-  const deliveredCurrent = currentOrders.filter((order) => orderStatus(order) === "ready");
+  const liveOrders = currentOrders.filter(isLiveQueueItem);
+  const otherOrders = currentOrders.filter((order) => !isLiveQueueItem(order));
+  const openCurrent = liveOrders.filter((order) => orderStatus(order) !== "ready");
+  const deliveredCurrent = liveOrders.filter((order) => orderStatus(order) === "ready");
   const nextOrder = openCurrent[0] ?? null;
 
   return (
@@ -357,6 +363,14 @@ function QueueOverview({
               : "Find an investigation by its order or property reference below."}
           </p>
         </div>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={onRefresh}
+          className="min-h-11 rounded-xl border bg-white px-4 font-semibold"
+        >
+          Refresh queue
+        </button>
         {isAdmin && (
           <div className="flex flex-wrap gap-2">
             <Link
@@ -380,15 +394,15 @@ function QueueOverview({
       <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         <Metric
           label="Waiting to start"
-          value={currentOrders.filter((order) => orderStatus(order) === "paid").length}
+          value={liveOrders.filter((order) => orderStatus(order) === "paid").length}
         />
         <Metric
           label="In progress"
-          value={currentOrders.filter((order) => orderStatus(order) === "processing").length}
+          value={liveOrders.filter((order) => orderStatus(order) === "processing").length}
         />
         <Metric
           label="Needs recovery"
-          value={currentOrders.filter((order) => orderStatus(order) === "failed").length}
+          value={liveOrders.filter((order) => orderStatus(order) === "failed").length}
         />
         <Metric label="Delivered" value={deliveredCurrent.length} />
         <Metric label="Legacy format" value={legacyOrders.length} />
@@ -396,17 +410,27 @@ function QueueOverview({
 
       <QueueSection
         title="Current Done-for-You investigations"
-        description="Each card represents one customer order. Use its plain-language action to start, continue, recover or view it."
-        orders={currentOrders}
+        description="Live R999 work only. Confirm the order and plot before you start. Test and unverified records are listed separately."
+        orders={liveOrders}
         loading={loading}
         empty={
           isAdmin
-            ? "No current-format investigations are in the queue."
+            ? "No live R999 investigations in this list."
             : "No investigations assigned yet. Your assigned investigations will appear here."
         }
         onFocus={onFocus}
       />
 
+      {otherOrders.length > 0 && (
+        <QueueSection
+          title="Test and unverified orders"
+          description="Excluded from live work. Check the payment and order details before taking any action."
+          orders={otherOrders}
+          loading={loading}
+          empty=""
+          onFocus={onFocus}
+        />
+      )}
       {legacyOrders.length > 0 ? (
         <details className="mt-8 rounded-[2rem] border border-amber-300/50 bg-amber-50/60 p-5 sm:p-6">
           <summary className="cursor-pointer list-none text-sm font-semibold text-[#0D1B2A]">
@@ -538,8 +562,8 @@ function NextWorkPanel({
     return (
       <div className="mt-6 rounded-[1.5rem] border border-emerald-500/20 bg-emerald-50 p-5">
         <div className="flex items-center gap-2 text-sm font-semibold text-[#0D1B2A]">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600" /> No Done-for-You investigation is
-          waiting for action
+          <CheckCircle2 className="h-4 w-4 text-emerald-600" /> No live R999 investigations waiting
+          in this list
         </div>
       </div>
     );
@@ -566,11 +590,7 @@ function NextWorkPanel({
           <div className="mt-2 break-all text-sm font-semibold text-[#0D1B2A]">
             {propertyReference}
           </div>
-          <div className="mt-1 text-xs text-[#64748B]">
-            {status === "failed"
-              ? "Reopen this order and continue from the evidence already saved."
-              : "Check the order and its saved evidence before making changes."}
-          </div>
+          <div className="mt-1 text-xs text-[#64748B]">{workStep(status).hint}</div>
         </div>
         <button
           type="button"
@@ -691,7 +711,7 @@ function FocusedOrderWorkbench({
         </div>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h1 className="text-base font-semibold">{propertyReference}</h1>
+            <h1 className="break-words text-base font-semibold">{propertyReference}</h1>
             <p className="break-all text-sm text-slate-700">{customerEmail}</p>
           </div>
           <span className="shrink-0 font-semibold tabular-nums">
@@ -713,7 +733,7 @@ function FocusedOrderWorkbench({
         className="mt-4 rounded-lg border border-[#0D1B2A]/15 bg-white p-4 sm:p-6"
       >
         <details>
-          <summary className="cursor-pointer text-xs font-semibold">
+          <summary className="cursor-pointer py-2 text-base font-semibold text-teal-900">
             Customer request and context
           </summary>
           <p className="mt-3 text-sm sm:hidden">
@@ -915,14 +935,17 @@ function FounderActionGuide({
   status: string;
   propertyHref: string | null;
 }) {
+  const { isAdmin } = useOperationsAccess();
   const statusIntro =
-    status === "paid"
-      ? "Start this customer investigation, then work through the standard Easy Erf checks and final reviewed report."
-      : status === "processing"
-        ? "Continue this customer investigation from the saved evidence. Complete the applicable checks, then approve the final reviewed report."
+    !isAdmin && status !== "processing"
+      ? "Check the assigned order and plot. Ask the founder to handle order changes and delivery."
+      : status === "paid"
+        ? "Open Customer request and context above and match the plot. Then choose Start this investigation to open the guided checks."
         : status === "failed"
-          ? "This investigation was stopped. Reopen it to continue from the evidence already saved. The failure record remains in the audit history."
-          : "Delivered. Reopen only when intentionally correcting or replacing this exact report.";
+          ? "Check why work stopped. Choose Reopen and continue investigation to keep the saved evidence."
+          : status === "processing"
+            ? "Continue in the investigation workspace below. Save your findings and list anything you cannot verify."
+            : workStep(status).hint;
 
   return (
     <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
@@ -944,6 +967,24 @@ function FounderActionGuide({
         ) : null}
       </div>
 
+      {(status === "paid" || status === "processing") && (
+        <ol className="mt-4 grid gap-3 text-sm leading-6 sm:grid-cols-3">
+          <li className="rounded-xl bg-slate-50 p-3">
+            <strong className="block">1. Match the brief</strong>Confirm the erf, customer’s
+            question and intended use. Keep evidence on this order.
+          </li>
+          <li className="rounded-xl bg-slate-50 p-3">
+            <strong className="block">2. Investigate</strong>Work through each check. Record
+            sources, risks and unknowns. Save the checklist and all six report sections.
+          </li>
+          <li className="rounded-xl bg-slate-50 p-3">
+            <strong className="block">3. Review and deliver</strong>
+            {isAdmin
+              ? "Check the exact version for human approval. Delivery is a separate step. Check the email result afterwards."
+              : "Submit your findings for human review. The founder handles delivery."}
+          </li>
+        </ol>
+      )}
       <div className="mt-3 rounded-xl border border-[#F59E0B]/25 bg-[#fffbeb] px-4 py-3 text-sm leading-6 text-[#92400E]">
         <strong>Included property-data-report rule:</strong>{" "}
         {DONE_FOR_YOU_PROPERTY_DATA_REPORT_COPY} If Lightstone or another branded provider is used
@@ -1005,6 +1046,12 @@ function ReadyAction({
 
   return (
     <div className="min-w-0 basis-full">
+      {deliveryReady && (
+        <p className="mb-3 rounded-xl bg-teal-50 p-4 font-medium text-teal-950">
+          Ready for final confirmation. Check the customer and version. Mark this exact report ready
+          makes it available to the customer and triggers their email.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -1166,11 +1213,12 @@ function Info({
 }
 
 function ModeBadge({ mode }: { mode: ReturnType<typeof reportOrderMode> }) {
+  const Icon = mode === "LIVE" ? ReceiptText : mode === "TEST" ? TestTube2 : AlertCircle;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider ${mode === "LIVE" ? "bg-rose-100 text-rose-900" : "bg-sky-100 text-sky-900"}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider ${mode === "LIVE" ? "bg-teal-100 text-teal-900" : mode === "TEST" ? "bg-sky-100 text-sky-900" : "bg-amber-100 text-amber-900"}`}
     >
-      <TestTube2 className="h-3 w-3" /> {mode}
+      <Icon className="h-3 w-3" /> {mode}
     </span>
   );
 }
@@ -1202,11 +1250,6 @@ function StatusBadge({ status }: { status: string }) {
       <Icon className="h-3.5 w-3.5 text-[#FFB166]" /> {label}
     </span>
   );
-}
-
-function orderStatus(order: Pick<ReportOrder, "status" | "status_enum">) {
-  const status = (order.status_enum || order.status || "pending").toLowerCase();
-  return status === "fulfilling" ? "processing" : status === "complete" ? "ready" : status;
 }
 
 function orderPriority(order: Pick<ReportOrder, "status" | "status_enum">) {

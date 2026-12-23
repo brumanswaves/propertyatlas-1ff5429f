@@ -81,7 +81,7 @@ export function readCheckout(owner: string | null): ReturnReference | null {
 }
 
 export function matchesCheckout(
-  ref: ReturnReference,
+  ref: Omit<ReturnReference, "started">,
   order: {
     user_id: string | null;
     parcel_id: string | null;

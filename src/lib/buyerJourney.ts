@@ -45,7 +45,7 @@ function readAvailability() {
   return pending;
 }
 
-export function useOrdersOpen(): OrdersOpen {
+export function useOrdersOpen(revision = 0): OrdersOpen {
   const [open, setOpen] = useState<OrdersOpen>(undefined);
   useEffect(() => {
     let active = true;
@@ -60,6 +60,6 @@ export function useOrdersOpen(): OrdersOpen {
       active = false;
       window.removeEventListener("focus", refresh);
     };
-  }, []);
+  }, [revision]);
   return open;
 }

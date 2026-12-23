@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { AdminGuard } from "@/components/admin/AdminGuard";
 import { Footer } from "@/components/layout/Footer";
+import { livePaymentState } from "@/lib/humanReview/founderOperations";
 import { TopNav } from "@/components/layout/TopNav";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -64,6 +65,8 @@ function FounderLaunchReadiness() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const live = readiness && livePaymentState(readiness);
+  const checksPass = readiness?.liveArmed ? live?.healthy : readiness?.inspectablePreflightPassed;
   const runPreflight = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -90,14 +93,14 @@ function FounderLaunchReadiness() {
   return (
     <div className="flex min-h-screen flex-col bg-[#F7FBFF]">
       <TopNav />
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-16 pt-28 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-16 pt-36 sm:px-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0D1B2A] px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-white">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#FF8A33]" /> Founder launch control
+              <ShieldCheck className="h-3.5 w-3.5 text-[#FF8A33]" /> Founder payment checks
             </span>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight text-[#0D1B2A] md:text-3xl">
-              R999 checkout readiness
+              R999 payment status
             </h1>
             <p className="mt-1 max-w-3xl text-sm leading-6 text-[#64748B]">
               Check the Stripe account, fixed price and payment notifications. Keep the shared
@@ -160,7 +163,7 @@ function FounderLaunchReadiness() {
                 }
               />
               <Metric
-                label="Arming flag"
+                label="Live switch"
                 value={readiness.liveArmed ? "ON" : "OFF"}
                 detail={
                   readiness.checkoutAccess === "public"
@@ -169,11 +172,12 @@ function FounderLaunchReadiness() {
                       ? "Private invitation only"
                       : "No confirmed access setting"
                 }
-                danger={readiness.liveArmed}
+                danger={readiness.liveArmed && !live?.open}
               />
               <Metric
-                label="Inspectable checks"
-                value={readiness.inspectablePreflightPassed ? "PASSED" : "BLOCKED"}
+                label="Settings checks"
+                value={checksPass ? "PASSED" : "CHECK"}
+                danger={!checksPass}
                 detail="Excludes signing-secret match proof"
               />
               <Metric
@@ -185,15 +189,19 @@ function FounderLaunchReadiness() {
 
             <section className="mt-7 overflow-hidden rounded-[2rem] border border-[#0D1B2A]/10 bg-white shadow-soft">
               <div className="border-b border-[#0D1B2A]/8 bg-[#FBF8F1] px-5 py-4 sm:px-6">
-                <h2 className="text-sm font-semibold text-[#0D1B2A]">Launch gates</h2>
+                <h2 className="text-sm font-semibold text-[#0D1B2A]">Payment checks</h2>
                 <p className="mt-1 text-xs leading-5 text-[#64748B]">
-                  A failed or unknown blocking item prevents a truthful live-launch approval.
+                  {readiness.liveArmed
+                    ? "The prelaunch test requires payments off. It does not apply during live sales. Check all other warnings below."
+                    : "Review every failed or missing check before launch."}
                 </p>
               </div>
               <div className="divide-y divide-[#0D1B2A]/8">
-                {readiness.checks.map((item) => (
-                  <CheckRow key={item.id} check={item} />
-                ))}
+                {readiness.checks
+                  .filter((item) => !(readiness.liveArmed && item.id === "live-disarmed"))
+                  .map((item) => (
+                    <CheckRow key={item.id} check={item} />
+                  ))}
               </div>
             </section>
 
@@ -252,24 +260,35 @@ function FounderLaunchReadiness() {
 }
 
 function ReadinessBanner({ readiness }: { readiness: LaunchReadinessResponse }) {
-  if (readiness.liveCheckoutGateOpen) {
+  const { open, healthy } = livePaymentState(readiness);
+  if (open) {
     return (
-      <section className="mt-7 rounded-[2rem] border border-rose-400 bg-rose-50 p-6 sm:p-7">
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-700" />
-          <div>
-            <h2 className="text-lg font-semibold text-rose-950">Live payment settings are on</h2>
-            <p className="mt-2 text-sm leading-6 text-rose-800">
-              Check which customers can order and any open Stripe payment pages. Closing checkout
-              prevents new sessions. An existing payment page stays valid until it expires.
-            </p>
-          </div>
-        </div>
+      <section
+        className={`mt-7 rounded-[2rem] border p-6 sm:p-7 ${healthy ? "border-emerald-300 bg-emerald-50 text-emerald-950" : "border-amber-300 bg-amber-50 text-amber-950"}`}
+      >
+        <h2 className="text-xl font-semibold">
+          {readiness.checkoutAccess === "public"
+            ? "Public R999 checkout is on"
+            : "Invitation-only R999 checkout is on"}
+        </h2>
+        <p className="mt-2 text-base">
+          {healthy
+            ? "Payment settings passed the live checks."
+            : "Some settings failed or could not be confirmed. Check the details below now."}{" "}
+          Confirm each sale in the paid investigations list. A settings check alone cannot confirm a
+          payment.
+        </p>
+        <a
+          className="mt-4 inline-flex min-h-11 items-center rounded-xl bg-[#102638] px-5 font-semibold text-white"
+          href="/admin#payments"
+        >
+          View paid investigations
+        </a>
       </section>
     );
   }
 
-  if (readiness.readyForControlledSignatureTest) {
+  if (!readiness.liveArmed && readiness.readyForControlledSignatureTest) {
     return (
       <section className="mt-7 rounded-[2rem] border border-emerald-400 bg-emerald-50 p-6 sm:p-7">
         <div className="flex items-start gap-3">
@@ -294,7 +313,11 @@ function ReadinessBanner({ readiness }: { readiness: LaunchReadinessResponse }) 
       <div className="flex items-start gap-3">
         <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
         <div>
-          <h2 className="text-lg font-semibold text-amber-950">Live launch remains blocked</h2>
+          <h2 className="text-lg font-semibold text-amber-950">
+            {readiness.liveArmed
+              ? "Live switch on, checkout access unconfirmed"
+              : "Live checkout is off"}
+          </h2>
           <p className="mt-2 text-sm leading-6 text-amber-800">
             Check the items below. Verify the signed event receipt separately, and leave the shared
             link inactive.
