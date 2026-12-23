@@ -52,6 +52,7 @@ import {
   loadSelectedParcelBoundary,
 } from "@/lib/parcels/selectedParcelBoundary";
 import { WorkspaceCloudSync } from "@/components/workbench/WorkspaceCloudSync";
+import { reopenSavedParcel } from "@/lib/parcels/reopenSavedParcel";
 
 // Load the map and research workspace only after the visitor asks for them.
 const MapCanvas = lazy(async () => ({
@@ -321,6 +322,18 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
   );
 
   const selected = selectedId ? (getProperty(selectedId) ?? null) : null;
+  useEffect(() => {
+    if (!requestedOfficialParcel || selectedOfficial) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    void reopenSavedParcel(requestedOfficialParcel.id, controller.signal).then((selection) => {
+      if (!controller.signal.aborted && selection) handleOfficialSelect(selection);
+    });
+    return () => {
+      controller.abort();
+      window.clearTimeout(timeout);
+    };
+  }, [requestedOfficialParcel, selectedOfficial, handleOfficialSelect]);
   const officialParcelIndex = useMemo(
     () => buildOfficialParcelIndex(officialFeatures),
     [officialFeatures],
@@ -571,7 +584,11 @@ function AccountPropertyMap({ userId }: { userId: string | null }) {
           <PlotCard
             parcel={picked.parcel}
             saveAction={
-              <MapPlotSave key={`${userId}:${picked.parcel.id}`} owner={userId} parcel={picked.parcel} />
+              <MapPlotSave
+                key={`${userId}:${picked.parcel.id}`}
+                owner={userId}
+                parcel={picked.parcel}
+              />
             }
             onClose={() => setPick(null)}
             onContinue={() => {
