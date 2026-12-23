@@ -439,6 +439,9 @@ async function verifyPaymentDesk() {
       assert.ok(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
       await admin.getByText("Customer request and context", {exact:true}).click();
       await admin.getByText("Customer emphasis", {exact:true}).waitFor();
+      await admin.getByText(/Ordered .*02:00 SAST/).waitFor();
+      const button = await admin.getByRole("button", {name:"Start this investigation", exact:true}).boundingBox();
+      assert.ok(button && button.y + button.height < 950, "Start fits below the expanded brief");
       await admin.screenshot({ path: resolve(artifacts,"selected-order.png"), fullPage:true });
       await admin.goto(`${baseUrl}/investigator`);
       await admin.locator("[data-up-next-investigation]").getByText("LIVE", {exact:true}).waitFor();

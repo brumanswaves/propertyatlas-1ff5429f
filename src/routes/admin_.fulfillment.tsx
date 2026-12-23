@@ -32,7 +32,12 @@ import {
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
 import { Footer } from "@/components/layout/Footer";
-import { isLiveQueueItem, orderStatus, workStep } from "@/lib/humanReview/founderOperations";
+import {
+  isLiveQueueItem,
+  orderStatus,
+  southAfricaTime,
+  workStep,
+} from "@/lib/humanReview/founderOperations";
 import { TopNav } from "@/components/layout/TopNav";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -722,7 +727,7 @@ function FocusedOrderWorkbench({
           <div>Order {order.id}</div>
           <div>Canonical parcel: {order.parcel_id ?? "Not matched"}</div>
           <div className="hidden font-sans text-slate-600 sm:block">
-            {new Date(order.created_at).toLocaleString("en-ZA")}
+            {southAfricaTime(order.created_at)}
           </div>
         </div>
       </header>
@@ -736,9 +741,7 @@ function FocusedOrderWorkbench({
           <summary className="cursor-pointer py-2 text-base font-semibold text-teal-900">
             Customer request and context
           </summary>
-          <p className="mt-3 text-sm sm:hidden">
-            Ordered {new Date(order.created_at).toLocaleString("en-ZA")}
-          </p>
+          <p className="mt-3 text-sm sm:hidden">Ordered {southAfricaTime(order.created_at)}</p>
           <div className="mt-3 grid gap-3 md:grid-cols-2">
             <Info
               label="Customer emphasis"
@@ -770,6 +773,21 @@ function FocusedOrderWorkbench({
           </div>
         ) : null}
 
+        {isAdmin && status === "paid" && (
+          <div className="mt-4 rounded-xl bg-teal-50 p-4">
+            <p className="mb-3 text-base font-medium text-teal-950">
+              Check the customer request above and match the plot before starting.
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onTransition(order, "start_review")}
+              className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#102638] px-4 py-3 text-base font-semibold text-white disabled:opacity-50 sm:w-auto"
+            >
+              <PlayCircle className="h-4 w-4" /> Start this investigation
+            </button>
+          </div>
+        )}
         <FounderActionGuide
           status={status}
           propertyHref={status === "processing" || !isAdmin ? null : propertyHref}
@@ -805,16 +823,6 @@ function FocusedOrderWorkbench({
 
         {isAdmin && (
           <div className="mt-5 flex flex-wrap gap-2">
-            {status === "paid" ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void onTransition(order, "start_review")}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#0D1B2A] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
-              >
-                <PlayCircle className="h-3.5 w-3.5" /> Start this investigation
-              </button>
-            ) : null}
             {status === "processing" ? (
               <ReadyAction
                 order={order}
@@ -940,7 +948,7 @@ function FounderActionGuide({
     !isAdmin && status !== "processing"
       ? "Check the assigned order and plot. Ask the founder to handle order changes and delivery."
       : status === "paid"
-        ? "Open Customer request and context above and match the plot. Then choose Start this investigation to open the guided checks."
+        ? "Starting opens the guided checks. The customer receives the report only after a separate delivery step."
         : status === "failed"
           ? "Check why work stopped. Choose Reopen and continue investigation to keep the saved evidence."
           : status === "processing"

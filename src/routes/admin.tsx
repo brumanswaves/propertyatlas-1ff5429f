@@ -447,7 +447,7 @@ function FounderOperations() {
                             : "No charge recorded"}
                         </td>
                         <td className="px-4 py-3 text-muted-foreground">
-                          {formatDateTime(order.created_at)}
+                          {southAfricaTime(order.created_at)}
                         </td>
                       </tr>
                     ))}
