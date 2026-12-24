@@ -3,6 +3,7 @@ import {
   loadOfficialPublicLayer,
   testDirectFetch,
   PUBLIC_LAYER_CONFIG,
+  searchOfficialPublicParcelsByIdentity,
   type PublicBbox,
 } from "../publicDataClient";
 
@@ -13,7 +14,17 @@ const BBOX: PublicBbox = [24.83, -34.19, 24.84, -34.18];
 
 const SAMPLE_FEATURE: GeoJSON.Feature = {
   type: "Feature",
-  geometry: { type: "Polygon", coordinates: [[[0, 0], [0, 1], [1, 1], [0, 0]]] },
+  geometry: {
+    type: "Polygon",
+    coordinates: [
+      [
+        [0, 0],
+        [0, 1],
+        [1, 1],
+        [0, 0],
+      ],
+    ],
+  },
   properties: { id: 1 },
 };
 
@@ -37,6 +48,25 @@ function directGeojsonUrls(layer: keyof typeof PUBLIC_LAYER_CONFIG) {
 describe("loadOfficialPublicLayer edge-first ordering", () => {
   beforeEach(() => vi.restoreAllMocks());
   afterEach(() => vi.restoreAllMocks());
+
+  it("finds a national parcel at the current CSG hostname when the local catalogue is empty", async () => {
+    const id = "C01600380000125500000";
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      expect(url.searchParams.get("where")).toBe("ID='" + id + "'");
+      if (url.hostname === "services6.arcgis.com")
+        return jsonResponse({ features: [], type: "FeatureCollection" });
+      expect(url.hostname).toBe("csggis.dlrrd.gov.za");
+      return jsonResponse({
+        type: "FeatureCollection",
+        features: [{ ...SAMPLE_FEATURE, properties: { ID: id } }],
+      });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const result = await searchOfficialPublicParcelsByIdentity({ lpi: id });
+    expect(result.features[0]?.properties?.ID).toBe(id);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
 
   it("returns edge proxy features without calling direct fetch", async () => {
     const calls: string[] = [];
@@ -150,7 +180,16 @@ describe("testDirectFetch GeoJSON-first behavior", () => {
         return jsonResponse({
           features: [
             {
-              geometry: { rings: [[[0, 0], [0, 1], [1, 1], [0, 0]]] },
+              geometry: {
+                rings: [
+                  [
+                    [0, 0],
+                    [0, 1],
+                    [1, 1],
+                    [0, 0],
+                  ],
+                ],
+              },
               attributes: { id: 1 },
             },
           ],

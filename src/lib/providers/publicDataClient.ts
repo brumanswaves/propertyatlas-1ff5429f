@@ -54,7 +54,7 @@ export const PUBLIC_LAYER_CONFIG: Record<PublicLayerId, EndpointConfig> = {
       // PRIMARY: Kouga Public Mapping Viewer — SG Properties layer 32 (FeatureServer, CORS-enabled)
       "https://services6.arcgis.com/HrQQGPZkIr5BuMyY/arcgis/rest/services/Kouga_SG_Properties/FeatureServer/32/query",
       // Fallback: National CSG endpoints (frequently rate-limited / CORS-restricted from browser)
-      "https://csggis.drdlr.gov.za/server/rest/services/CSGSearch/MapServer/2/query",
+      "https://csggis.dlrrd.gov.za/server/rest/services/CSGSearch/MapServer/2/query",
       "https://dffeportal.environment.gov.za/hosting/rest/services/CSG_Cadaster/CSG_Cadastral_Data/MapServer/2/query",
     ],
   },
