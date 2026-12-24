@@ -89,6 +89,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: `${BRAND.site} - ${BRAND.tagline}` },
       { name: "description", content: BRAND.copy.whatItDoes },
       { name: "author", content: BRAND.site },
+      { name: "google-site-verification", content: "lbmVwOEvi8whz4uOtNShlIEAvgxVKUs5sABj0dA8MZ0" },
       { property: "og:title", content: `${BRAND.site} - ${BRAND.tagline}` },
       { property: "og:description", content: BRAND.copy.whatItDoes },
       { property: "og:type", content: "website" },
