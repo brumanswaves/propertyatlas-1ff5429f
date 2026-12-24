@@ -1,19 +1,15 @@
+import { publicPageHead } from "@/lib/seo";
 import { createFileRoute } from "@tanstack/react-router";
 import { MarketingPage, Card, CTASection } from "@/components/layout/MarketingPage";
 import { FileText, Upload, ShieldCheck } from "lucide-react";
 
 export const Route = createFileRoute("/reports")({
-  head: () => ({
-    meta: [
-      { title: "Property evidence and reports | Easy Erf" },
-      {
-        name: "description",
-        content:
-          "Find a delivered report or check which records can help you investigate a property.",
-      },
-    ],
-    links: [{ rel: "canonical", href: "/reports" }],
-  }),
+  head: () =>
+    publicPageHead(
+      "/reports",
+      "Property Reports & Survey Documents South Africa | Easy Erf",
+      "Find out which property records can help with due diligence, including cadastral facts, survey diagrams, zoning evidence and human-reviewed reports.",
+    ),
   component: ReportsPage,
 });
 

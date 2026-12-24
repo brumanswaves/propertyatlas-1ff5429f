@@ -28,6 +28,7 @@ import { BRAND } from "@/lib/brand";
 export const Route = createFileRoute("/profile")({
   head: () => ({
     meta: [
+      { name: "robots", content: "noindex, nofollow" },
       { title: `Account | ${BRAND.site}` },
       {
         name: "description",

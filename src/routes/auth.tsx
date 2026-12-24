@@ -23,6 +23,7 @@ export const Route = createFileRoute("/auth")({
   }),
   head: () => ({
     meta: [
+      { name: "robots", content: "noindex, nofollow" },
       { title: `Sign in - ${BRAND.site}` },
       { name: "description", content: `Sign in or create your ${BRAND.site} account.` },
       { property: "og:url", content: "/auth" },

@@ -1,29 +1,41 @@
+import { publicPageHead } from "@/lib/seo";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
 import { MarketingPage } from "@/components/layout/MarketingPage";
 import { ChevronDown } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Link } from "@tanstack/react-router";
 import { BRAND } from "@/lib/brand";
 
 export const Route = createFileRoute("/faq")({
-  head: () => ({
-    meta: [
-      { title: `${BRAND.site} FAQ` },
-      {
-        name: "description",
-        content: `Answers to common questions about ${BRAND.site}, Guided Investigation, evidence confidence, Site Potential, reports, pricing and coverage.`,
-      },
-      { property: "og:title", content: `${BRAND.site} FAQ` },
-      {
-        property: "og:description",
-        content: "Common questions about the Easy Erf property investigation platform and its evidence limits.",
-      },
-    ],
-  }),
+  head: () =>
+    publicPageHead(
+      "/faq",
+      "Erf Numbers, Zoning & Property Reports FAQ | Easy Erf",
+      "Find answers about South African erf searches, survey diagrams, zoning, free property reports and the R999 human-reviewed investigation.",
+    ),
   component: FAQ,
 });
 
 const QA: Array<{ q: string; a: string }> = [
+  {
+    q: "How do I find an erf number in South Africa?",
+    a: "Open the Easy Erf map and search by erf number and town, street address or official parcel code. You can also zoom in and select a mapped plot where cadastral coverage is available. Check the township and portion before relying on the result, because erf numbers repeat across South Africa.",
+  },
+  {
+    q: "Can I get a free property report before making an offer?",
+    a: "Yes. Open a matching official parcel on the Easy Erf map to see its instant property report. Available cadastral details, municipal records and neighbourhood context are shown with their sources. You can print or save the report as a PDF. Source coverage varies, and records that still need confirmation are identified.",
+  },
+  {
+    q: "What does the R999 property investigation include?",
+    a: "A once-off investigation of one confirmed property. Easy Erf reviews available evidence, risks, potential, uncertainties and next checks. A human reviewer checks the report before delivery to your account. The current early-access target is about three business days. Professional certifications and additional paid documents beyond the stated scope are excluded.",
+  },
+  {
+    q: "How do I check zoning before buying vacant land?",
+    a: "Identify the exact erf, then check available municipal zoning maps and the applicable planning scheme. Ask the municipality for confirmation of permitted use, setbacks, height, coverage and other restrictions relevant to your plans. Mapped zoning alone cannot establish development rights.",
+  },
+  {
+    q: "What is an SG diagram and why should I check it?",
+    a: "A Surveyor-General diagram is an official survey record associated with a parcel. It helps establish the surveyed property identity, dimensions and boundaries. Check the exact erf and portion against the seller's records and use an appropriate land surveyor where a boundary or measurement needs professional confirmation.",
+  },
   {
     q: `What is ${BRAND.site}?`,
     a: `${BRAND.site} is a South African property investigation platform. It helps you identify an erf, build an evidence-backed property file, investigate planning and property questions, add Market Evidence, run Strategy calculations, explore Site Potential where available, and maintain a living ${BRAND.reports}.`,
@@ -38,7 +50,7 @@ const QA: Array<{ q: string; a: string }> = [
   },
   {
     q: "What areas are covered?",
-    a: "Coverage varies across South Africa because municipal, cadastral and provider sources vary. Kouga and the St Francis area are the current deepest MVP pilot for end-to-end planning work. Other properties may still be useful to investigate, but Easy Erf should show source gaps honestly when deeper evidence is unavailable.",
+    a: "Coverage varies across South Africa because municipal, cadastral and provider sources vary. Cape Town has automatic enrichment for matching open municipal records, and Kouga and St Francis have established public-data coverage. Easy Erf identifies missing evidence when a particular source is unavailable.",
   },
   {
     q: "What is Site Potential?",
@@ -46,11 +58,11 @@ const QA: Array<{ q: string; a: string }> = [
   },
   {
     q: "Does Easy Erf sell subscriptions?",
-    a: "No recurring Easy Erf subscription is currently being sold for the MVP. The current commercial direction is simple pay-per-use or pay-per-property pricing only when a real paid capability is available. Future bundles or subscriptions may be considered later if actual customer usage proves they are useful.",
+    a: "The free research tools and instant property report are available without a recurring subscription. The done-for-you investigation costs R999 once per confirmed property when orders are open.",
   },
   {
     q: "Can I buy Lightstone or WinDeed reports inside Easy Erf?",
-    a: "Not through a live Easy Erf checkout today. Where a third-party report would strengthen the property file, Easy Erf can guide you to obtain it and upload it back to the investigation. Any provider fee is separate unless and until a real Easy Erf payment workflow is connected.",
+    a: "Easy Erf offers its own human-reviewed investigation rather than direct purchases of individual Lightstone or WinDeed reports. During early access, one third-party property data report is reviewed within the R999 investigation where coverage is available. Provider availability and redistribution permissions vary.",
   },
   {
     q: `What is the ${BRAND.reports}?`,
@@ -78,32 +90,34 @@ function FAQ() {
           <Item key={item.q} q={item.q} a={item.a} defaultOpen={index === 0} />
         ))}
       </div>
+      <div className="mt-8 flex flex-wrap gap-3">
+        <Link
+          to="/"
+          className="rounded-xl bg-primary px-5 py-3 font-semibold text-primary-foreground"
+        >
+          Find a property for free
+        </Link>
+        <Link to="/pricing" className="rounded-xl border border-border px-5 py-3 font-semibold">
+          See what R999 includes
+        </Link>
+      </div>
     </MarketingPage>
   );
 }
 
 function Item({ q, a, defaultOpen }: { q: string; a: string; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(Boolean(defaultOpen));
   return (
-    <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-soft">
-      <button
-        onClick={() => setOpen((current) => !current)}
-        className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left"
-        aria-expanded={open}
-      >
+    <details
+      open={defaultOpen || undefined}
+      className="group overflow-hidden rounded-2xl border border-border bg-card shadow-soft"
+    >
+      <summary className="flex w-full cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-left">
         <span className="text-sm font-semibold text-foreground sm:text-base">{q}</span>
-        <ChevronDown
-          className={cn(
-            "h-4 w-4 shrink-0 text-muted-foreground transition",
-            open && "rotate-180",
-          )}
-        />
-      </button>
-      {open && (
-        <div className="border-t border-border bg-background/40 px-5 py-4 text-[13.5px] leading-relaxed text-muted-foreground">
-          {a}
-        </div>
-      )}
-    </div>
+        <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition group-open:rotate-180" />
+      </summary>
+      <div className="border-t border-border bg-background/40 px-5 py-4 text-[13.5px] leading-relaxed text-muted-foreground">
+        {a}
+      </div>
+    </details>
   );
 }

@@ -1,3 +1,4 @@
+import { publicPageHead } from "@/lib/seo";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapPlotSave } from "@/components/map/MapPlotSave";
@@ -65,27 +66,12 @@ const PropertyPanel = lazy(async () => ({
   default: (await import("@/components/property/PropertyPanel")).PropertyPanel,
 }));
 export const Route = createFileRoute("/")({
-  head: () => ({
-    meta: [
-      { title: `Find an erf in South Africa and check before you buy | ${BRAND.site}` },
-      {
-        name: "description",
-        content:
-          "Search by erf number and town. Check the property outline where available, explore a sample report and see what to ask before making an offer.",
-      },
-      {
-        property: "og:title",
-        content: `Find an erf in South Africa and check before you buy | ${BRAND.site}`,
-      },
-      {
-        property: "og:description",
-        content: "Check the erf and the evidence before making an offer in South Africa.",
-      },
-      { property: "og:type", content: "website" },
-      { property: "og:url", content: "/" },
-    ],
-    links: [{ rel: "canonical", href: "/" }],
-  }),
+  head: () =>
+    publicPageHead(
+      "/",
+      "Free Erf Search & Property Report South Africa | Easy Erf",
+      "Find an erf by number or address on a satellite map, compare plots and open a free instant property report. Order a human-reviewed investigation for R999.",
+    ),
   component: AtlasHome,
 });
 
@@ -137,8 +123,27 @@ function AtlasHome() {
   const { user, loading } = useAuth();
   if (loading)
     return (
-      <main role="status" className="grid h-dvh place-items-center bg-[#0D1B2A] text-white">
-        Preparing the map…
+      <main className="grid min-h-dvh place-items-center bg-[#0D1B2A] px-6 text-white">
+        <div className="max-w-lg text-center">
+          <h1 className="text-2xl font-semibold">
+            Find an erf and check property details in South Africa
+          </h1>
+          <p className="mt-3 text-sm text-slate-200">
+            Search the satellite map, save and compare plots, view free property reports or choose a
+            R999 human-reviewed investigation.
+          </p>
+          <nav
+            aria-label="Property research resources"
+            className="mt-4 flex flex-wrap justify-center gap-4 text-sm underline"
+          >
+            <a href="/how-it-works">Property buying guide</a>
+            <a href="/faq">Erf and zoning questions</a>
+            <a href="/pricing">R999 investigation</a>
+          </nav>
+          <p role="status" className="mt-6 text-sm">
+            Preparing the map…
+          </p>
+        </div>
       </main>
     );
   // Retained map state from another account is not deliberate selection.

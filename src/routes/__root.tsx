@@ -14,7 +14,7 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { BRAND } from "../lib/brand";
 import { StaffAccessProvider } from "@/lib/auth/StaffAccess";
 
-const OG_IMAGE_URL = "/easy-erf/social/easy-erf-og-banner.png";
+const OG_IMAGE_URL = "https://easyerf.co.za/easy-erf/social/easy-erf-og-banner.png";
 const FAVICON_ICO_URL = "/easy-erf/icons/favicon.ico";
 const FAVICON_64_URL = "/easy-erf/icons/easy-erf-app-icon-64.png";
 const FAVICON_192_URL = "/easy-erf/icons/easy-erf-app-icon-192.png";
@@ -121,7 +121,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en-ZA">
       <head>
         <HeadContent />
       </head>

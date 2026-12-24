@@ -1,3 +1,4 @@
+import { publicPageHead } from "@/lib/seo";
 import { useOrdersOpen } from "@/lib/buyerJourney";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -24,22 +25,12 @@ import {
 } from "@/lib/humanReview/scope";
 
 export const Route = createFileRoute("/how-it-works")({
-  head: () => ({
-    meta: [
-      { title: "How Easy Erf Works" },
-      {
-        name: "description",
-        content:
-          "Find a South African erf, confirm the exact parcel, investigate it yourself or choose the R999 Done-for-You Property Investigation, and build an evidence-backed Easy Erf Report.",
-      },
-      { property: "og:title", content: "How Easy Erf Works" },
-      {
-        property: "og:description",
-        content:
-          "One property file with two paths: guided self-service investigation or a R999 done-for-you Easy Erf investigation.",
-      },
-    ],
-  }),
+  head: () =>
+    publicPageHead(
+      "/how-it-works",
+      "Buying Land in South Africa: Property Checks | Easy Erf",
+      "Learn how to find an erf, compare vacant plots, check survey diagrams, zoning, title and development questions before buying property in South Africa.",
+    ),
   component: HowItWorks,
 });
 
@@ -146,6 +137,31 @@ function HowItWorks() {
           );
         })}
       </div>
+
+      <section className="mt-12">
+        <SectionHeading
+          title="Before buying vacant land in South Africa"
+          subtitle="Use these checks before signing an offer or committing to a design."
+        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Card title="Confirm the erf and survey record">
+            Match the erf, township and portion to the seller's records. Compare the advertised land
+            size with the cadastral area and request the relevant Surveyor-General diagram.
+          </Card>
+          <Card title="Check title restrictions and access">
+            Ask for the title deed and check restrictions, servitudes and access rights with the
+            appropriate professional. Make sure the land being offered matches the records.
+          </Card>
+          <Card title="Check zoning and services">
+            Confirm the permitted use and planning controls with the municipality. Ask about water,
+            sewerage, electricity, access and potential connection costs before budgeting.
+          </Card>
+          <Card title="Compare the costs and outstanding risks">
+            Compare asking prices per square metre, investigate site constraints and record
+            unanswered questions. Allow for further professional investigations where necessary.
+          </Card>
+        </div>
+      </section>
 
       <section className="mt-14">
         <SectionHeading

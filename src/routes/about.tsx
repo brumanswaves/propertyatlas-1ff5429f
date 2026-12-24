@@ -1,3 +1,4 @@
+import { publicPageHead } from "@/lib/seo";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   MarketingPage,
@@ -9,21 +10,12 @@ import {
 import { Target, Compass, FileSearch2, ShieldCheck, Calculator, Building2 } from "lucide-react";
 
 export const Route = createFileRoute("/about")({
-  head: () => ({
-    meta: [
-      { title: "About Easy Erf" },
-      {
-        name: "description",
-        content:
-          "Easy Erf is a South African property investigation platform that connects parcel identity, evidence, planning, calculations, Site Potential and a living report.",
-      },
-      { property: "og:title", content: "About Easy Erf" },
-      {
-        property: "og:description",
-        content: "A simple property investigation experience with serious evidence and decision intelligence underneath.",
-      },
-    ],
-  }),
+  head: () =>
+    publicPageHead(
+      "/about",
+      "About Easy Erf | South African Property Due Diligence",
+      "Easy Erf helps South African property buyers identify land, compare plots and investigate available cadastral and municipal records before making an offer.",
+    ),
   component: AboutPage,
 });
 
@@ -38,10 +30,12 @@ function AboutPage() {
     >
       <section className="grid gap-4 sm:grid-cols-2">
         <Card icon={<Target className="h-5 w-5" />} title="Our mission" accent>
-          Make serious property investigation understandable enough for a normal buyer while keeping the evidence, assumptions and calculations credible enough for investors and developers.
+          Make serious property investigation understandable enough for a normal buyer while keeping
+          the evidence, assumptions and calculations credible enough for investors and developers.
         </Card>
-        <Card icon={<Compass className="h-5 w-5" />} title="Our MVP focus" accent>
-          Make one real end-to-end investigation work extremely well first. Erf 1570 and the Kouga/St Francis pilot remain the canonical proving ground for the deepest workflow.
+        <Card icon={<Compass className="h-5 w-5" />} title="Our focus" accent>
+          Help buyers identify and compare real properties, then investigate the evidence before
+          making an offer. Coverage varies by municipality.
         </Card>
       </section>
 
@@ -53,16 +47,20 @@ function AboutPage() {
         />
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Card icon={<FileSearch2 className="h-5 w-5" />} title="Evidence-led">
-            SG material, planning sources, uploaded documents, provider reports and user confirmations retain their identity and provenance.
+            SG material, planning sources, uploaded documents, provider reports and user
+            confirmations retain their identity and provenance.
           </Card>
           <Card icon={<ShieldCheck className="h-5 w-5" />} title="Honest confidence">
-            Verified facts, working conclusions, assumptions, conflicts and missing evidence remain visibly different.
+            Verified facts, working conclusions, assumptions, conflicts and missing evidence remain
+            visibly different.
           </Card>
           <Card icon={<Calculator className="h-5 w-5" />} title="Decision-focused">
-            Strategy uses deterministic maths first, with AI explanation and scenario guidance layered on top rather than replacing the calculations.
+            Strategy uses deterministic maths first, with AI explanation and scenario guidance
+            layered on top rather than replacing the calculations.
           </Card>
           <Card icon={<Building2 className="h-5 w-5" />} title="Potential, not approval">
-            Site Potential helps users understand what a property could become while preserving the planning assumptions and approval boundary beneath every concept.
+            Site Potential helps users understand what a property could become while preserving the
+            planning assumptions and approval boundary beneath every concept.
           </Card>
         </div>
       </section>
@@ -71,10 +69,13 @@ function AboutPage() {
         <SectionHeading eyebrow="Trust" title="What Easy Erf is not" />
         <Prose>
           <p>
-            Easy Erf is not a municipality, deeds office, land surveyor, town planner, architect, valuer, attorney, lender or investment adviser. It does not turn an AI interpretation into official evidence or turn a generated concept into an approved building plan.
+            Easy Erf is not a municipality, deeds office, land surveyor, town planner, architect,
+            valuer, attorney, lender or investment adviser. It does not turn an AI interpretation
+            into official evidence or turn a generated concept into an approved building plan.
           </p>
           <p>
-            The product should make it easier to see what is already supported, what still needs professional or official confirmation, and what the most useful next action is.
+            The product should make it easier to see what is already supported, what still needs
+            professional or official confirmation, and what the most useful next action is.
           </p>
         </Prose>
       </section>

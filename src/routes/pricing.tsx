@@ -1,3 +1,4 @@
+import { publicPageHead } from "@/lib/seo";
 import { stage, useOrdersOpen } from "@/lib/buyerJourney";
 import { createFileRoute, Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -36,24 +37,12 @@ import { isConfirmedParcelId } from "../../supabase/functions/_shared/easyErfStr
 import { rememberCheckout } from "@/lib/humanReview/checkoutReturn";
 
 export const Route = createFileRoute("/pricing")({
-  head: () => ({
-    meta: [
-      { title: "Done-for-You Property Investigation | Easy Erf" },
-      {
-        name: "description",
-        content:
-          "You choose the property. Easy Erf works through the standard property investigation for R999 once-off and delivers a Human-Reviewed Easy Erf Report.",
-      },
-      { property: "og:title", content: "Easy Erf Done-for-You Property Investigation" },
-      {
-        property: "og:description",
-        content:
-          "A R999 once-off done-for-you property investigation with a human-reviewed report, clear evidence, risks, unknowns and next checks.",
-      },
-      { property: "og:url", content: "/pricing" },
-    ],
-    links: [{ rel: "canonical", href: "/pricing" }],
-  }),
+  head: () =>
+    publicPageHead(
+      "/pricing",
+      "Property Due Diligence Report South Africa | R999 | Easy Erf",
+      "Buying property in South Africa? Get a R999 once-off human-reviewed investigation of your chosen erf, with evidence, risks, missing records and next checks.",
+    ),
   component: PricingPage,
 });
 
